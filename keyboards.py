@@ -9,16 +9,39 @@ def kb(rows) -> InlineKeyboardMarkup:
 
 
 def main_menu(vip: bool):
+    """۶ دکمه: شکار جغد، اسپات، فیوچرز، فارکس، VIP، حساب و راهنما."""
     return kb([
-        [B(text="🪙 کریپتو اسپات", callback_data="m:spot"),
-         B(text="⚡ کریپتو فیوچرز", callback_data="m:futures")],
+        [B(text="💎🦉 شکار جغد", callback_data="owl")],
+        [B(text="🪙 اسپات", callback_data="m:spot"),
+         B(text="⚡ فیوچرز", callback_data="m:futures")],
         [B(text="💱 فارکس و طلا", callback_data="m:forex")],
-        [B(text="🔔 سیگنال‌های فعال", callback_data="active"),
-         B(text="📊 آمار وین‌ریت", callback_data="stats")],
-        [B(text="💎 VIP فعال است" if vip else "💎 خرید اشتراک VIP", callback_data="vip")],
-        [B(text="👤 حساب من", callback_data="me"),
-         B(text="ℹ️ راهنما", callback_data="help")],
+        [B(text="💎 تمدید VIP" if vip else "💎 خرید VIP", callback_data="vip"),
+         B(text="👤 حساب و راهنما", callback_data="me")],
     ])
+
+
+def owl_menu(vip: bool):
+    if vip:
+        rows = [
+            [B(text="🔔 سیگنال‌های باز", callback_data="active"),
+             B(text="📊 آمار و نتایج", callback_data="stats")],
+            [B(text="🕘 تاریخچه", callback_data="hist"),
+             B(text="📚 روش تحلیل", callback_data="method")],
+        ]
+    else:
+        rows = [
+            [B(text="💎 خرید VIP", callback_data="vip")],
+            [B(text="📊 آمار و نتایج", callback_data="stats"),
+             B(text="🕘 تاریخچه", callback_data="hist")],
+            [B(text="📚 روش تحلیل", callback_data="method")],
+        ]
+    rows.append([B(text="🔙 منوی اصلی", callback_data="home")])
+    return kb(rows)
+
+
+def back_owl():
+    return kb([[B(text="🔙 شکار جغد", callback_data="owl"),
+                B(text="🏠 منو", callback_data="home")]])
 
 
 def symbols(market: str):
@@ -42,12 +65,13 @@ def timeframes(market: str, symbol: str):
     ])
 
 
-def after_analysis(market: str, symbol: str, tf: str):
-    return kb([
-        [B(text="🔄 به‌روزرسانی", callback_data=f"a:{market}:{symbol}:{tf}"),
-         B(text="⏱ تایم‌فریم دیگر", callback_data=f"s:{market}:{symbol}")],
-        [B(text="🔙 منوی اصلی", callback_data="home")],
-    ])
+def after_analysis(market: str, symbol: str, tf: str, upsell: bool = False):
+    rows = [[B(text="🔄 به‌روزرسانی", callback_data=f"a:{market}:{symbol}:{tf}"),
+             B(text="⏱ تایم‌فریم دیگر", callback_data=f"s:{market}:{symbol}")]]
+    if upsell:
+        rows.append([B(text="💎 دیدن ورود و تارگت‌ها با VIP", callback_data="vip")])
+    rows.append([B(text="🏠 منوی اصلی", callback_data="home")])
+    return kb(rows)
 
 
 def plans():
@@ -64,3 +88,19 @@ def back_home():
 def buy_vip():
     return kb([[B(text="💎 خرید VIP", callback_data="vip")],
                [B(text="🔙 منوی اصلی", callback_data="home")]])
+
+
+def account(vip: bool):
+    rows = []
+    if not vip:
+        rows.append([B(text="💎 خرید VIP", callback_data="vip")])
+    rows.append([B(text="📚 روش تحلیل", callback_data="method"),
+                 B(text="🏠 منو", callback_data="home")])
+    return kb(rows)
+
+
+def free_event(buy: bool):
+    """زیر پیام خبر نتیجه‌ی سیگنال برای کاربر رایگان."""
+    if buy:
+        return kb([[B(text="💎 خرید VIP", callback_data="vip")]])
+    return kb([[B(text="📊 آمار و نتایج", callback_data="stats")]])

@@ -1,9 +1,10 @@
-"""دیتابیس Postgres (Neon) با asyncpg."""
-from datetime import date, datetime, timedelta, timezone
+"""دیتابیس Postgres (Neon) با asyncpg. همه‌ی جدول‌ها پیشوند gufo_ دارند."""
+from datetime import datetime, timedelta, timezone
 
 import asyncpg
 
 import config
+from strategy.results import group
 
 pool: asyncpg.Pool | None = None
 
@@ -38,7 +39,18 @@ CREATE TABLE IF NOT EXISTS gufo_signals (
     created  TIMESTAMPTZ DEFAULT now(),
     closed   TIMESTAMPTZ
 );
+-- true: سیگنال اسکنر که برای همه VIPها ارسال شده | false: از تحلیل دستی کاربر ساخته شده
+ALTER TABLE gufo_signals ADD COLUMN IF NOT EXISTS broadcast BOOLEAN DEFAULT TRUE;
+-- هر کاربر کدام سیگنال را در تحلیل دستی دیده (برای خبر دادن نتیجه)
+CREATE TABLE IF NOT EXISTS gufo_views (
+    user_id   BIGINT,
+    signal_id INT,
+    created   TIMESTAMPTZ DEFAULT now(),
+    PRIMARY KEY (user_id, signal_id)
+);
 """
+
+BACKUP_TABLES = ["gufo_users", "gufo_payments", "gufo_signals", "gufo_views"]
 
 
 async def init():
@@ -52,12 +64,21 @@ def now():
     return datetime.now(timezone.utc)
 
 
+def tehran_today():
+    return datetime.now(config.TZ).date()
+
+
 # ---------- users ----------
 async def upsert_user(uid: int, username: str | None, name: str):
     await pool.execute(
         """INSERT INTO gufo_users(id, username, name) VALUES($1,$2,$3)
            ON CONFLICT (id) DO UPDATE SET username=$2, name=$3, blocked=FALSE""",
         uid, username, name)
+
+
+async def ensure_user(uid: int):
+    """برای دادن VIP به کسی که هنوز ربات را استارت نکرده."""
+    await pool.execute("INSERT INTO gufo_users(id) VALUES($1) ON CONFLICT DO NOTHING", uid)
 
 
 async def get_user(uid: int):
@@ -85,22 +106,27 @@ async def remove_vip_days(uid: int, days: int):
         uid, days)
 
 
-async def use_free_quota(uid: int) -> int | None:
-    """یک سهمیه مصرف می‌کند و باقی‌مانده را برمی‌گرداند؛ None یعنی تمام شده."""
-    today = date.today()
+async def free_left(uid: int) -> int:
+    """تعداد تحلیل رایگان باقی‌مانده‌ی امروز (روز به وقت تهران)."""
     row = await pool.fetchrow("SELECT daily_date, daily_count FROM gufo_users WHERE id=$1", uid)
-    count = row["daily_count"] if row and row["daily_date"] == today else 0
-    if count >= config.FREE_DAILY_LIMIT:
-        return None
-    await pool.execute("UPDATE gufo_users SET daily_date=$2, daily_count=$3 WHERE id=$1",
-                       uid, today, count + 1)
-    return config.FREE_DAILY_LIMIT - count - 1
+    count = row["daily_count"] if row and row["daily_date"] == tehran_today() else 0
+    return max(0, config.FREE_DAILY_LIMIT - count)
+
+
+async def use_free_quota(uid: int):
+    """یک سهمیه مصرف می‌کند (فقط بعد از تحلیل موفق صدا زده شود)."""
+    await pool.execute(
+        """UPDATE gufo_users
+           SET daily_count = CASE WHEN daily_date = $2 THEN daily_count + 1 ELSE 1 END,
+               daily_date = $2
+           WHERE id=$1""", uid, tehran_today())
 
 
 async def vip_user_ids() -> list[int]:
+    """همه‌ی VIPهای فعال + ادمین‌ها (ادمین همیشه سیگنال‌ها را دریافت می‌کند)."""
     rows = await pool.fetch(
         "SELECT id FROM gufo_users WHERE vip_until > now() AND NOT blocked")
-    return [r["id"] for r in rows]
+    return list({r["id"] for r in rows} | set(config.ADMIN_IDS))
 
 
 async def all_user_ids() -> list[int]:
@@ -127,18 +153,31 @@ async def mark_refunded(charge_id):
 
 
 # ---------- signals ----------
-async def has_open_signal(market, symbol) -> bool:
-    return bool(await pool.fetchval(
-        "SELECT 1 FROM gufo_signals WHERE market=$1 AND symbol=$2 AND status='open'", market, symbol))
+async def open_for(market, symbol):
+    return await pool.fetch(
+        "SELECT * FROM gufo_signals WHERE market=$1 AND symbol=$2 AND status='open'",
+        market, symbol)
 
 
-async def add_signal(market, symbol, tf, sig) -> int:
+async def find_open(market, symbol, tf, side):
+    return await pool.fetchrow(
+        """SELECT * FROM gufo_signals
+           WHERE market=$1 AND symbol=$2 AND tf=$3 AND side=$4 AND status='open'
+           ORDER BY created DESC LIMIT 1""", market, symbol, tf, side)
+
+
+async def add_signal(market, symbol, tf, sig, broadcast=True) -> int:
     tp = sig["tps"]
     return await pool.fetchval(
-        """INSERT INTO gufo_signals(market, symbol, tf, side, entry, sl, tp1, tp2, tp3, score, leverage)
-           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id""",
+        """INSERT INTO gufo_signals(market, symbol, tf, side, entry, sl, tp1, tp2, tp3,
+                                    score, leverage, broadcast)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id""",
         market, symbol, tf, sig["side"], sig["entry"], sig["sl"], tp[0], tp[1], tp[2],
-        sig["score"], sig.get("leverage"))
+        sig["score"], sig.get("leverage"), broadcast)
+
+
+async def promote(sid):
+    await pool.execute("UPDATE gufo_signals SET broadcast=TRUE WHERE id=$1", sid)
 
 
 async def open_signals():
@@ -154,25 +193,42 @@ async def update_signal(sid, hit_tp, status=None):
         await pool.execute("UPDATE gufo_signals SET hit_tp=$2 WHERE id=$1", sid, hit_tp)
 
 
-async def stats(days: int = 30):
+async def add_view(uid, sid):
+    await pool.execute(
+        "INSERT INTO gufo_views(user_id, signal_id) VALUES($1,$2) ON CONFLICT DO NOTHING",
+        uid, sid)
+
+
+async def viewers(sid) -> list[int]:
     rows = await pool.fetch(
-        """SELECT market, status, hit_tp FROM gufo_signals
-           WHERE status <> 'open' AND created > now() - make_interval(days => $1)""", days)
-    out = {}
-    for r in rows:
-        m = out.setdefault(r["market"], {"total": 0, "win": 0, "tp3": 0, "loss": 0})
-        if r["status"] == "expired" and r["hit_tp"] == 0:
-            continue   # منقضی بدون نتیجه حساب نمی‌شود
-        m["total"] += 1
-        if r["hit_tp"] >= 1:
-            m["win"] += 1
-        else:
-            m["loss"] += 1
-        if r["hit_tp"] >= 3:
-            m["tp3"] += 1
-    return out
+        """SELECT v.user_id FROM gufo_views v JOIN gufo_users u ON u.id = v.user_id
+           WHERE v.signal_id=$1 AND NOT u.blocked""", sid)
+    return [r["user_id"] for r in rows]
 
 
+# ---------- results ----------
+async def closed_rows(days: int = 30):
+    return await pool.fetch(
+        """SELECT id, market, symbol, side, status, hit_tp, created, closed
+           FROM gufo_signals
+           WHERE status <> 'open' AND NOT (status = 'expired' AND hit_tp = 0)
+             AND closed > now() - make_interval(days => $1)
+           ORDER BY closed DESC""", days)
+
+
+async def stats(days: int = 30) -> dict:
+    """خلاصه‌ی نتایج به تفکیک بازار: {market: {total, win, loss, tp3, r}}"""
+    return group(await closed_rows(days), lambda r: r["market"])
+
+
+async def recent_closed(limit: int = 10):
+    return await pool.fetch(
+        """SELECT id, market, symbol, side, status, hit_tp, closed FROM gufo_signals
+           WHERE status <> 'open' AND NOT (status = 'expired' AND hit_tp = 0)
+           ORDER BY closed DESC LIMIT $1""", limit)
+
+
+# ---------- admin ----------
 async def admin_stats():
     return await pool.fetchrow(
         """SELECT (SELECT count(*) FROM gufo_users) AS users,
@@ -182,3 +238,28 @@ async def admin_stats():
                   (SELECT coalesce(sum(stars),0) FROM gufo_payments
                      WHERE NOT refunded AND created > now() - interval '30 days') AS stars_month,
                   (SELECT count(*) FROM gufo_signals WHERE status='open') AS open_signals""")
+
+
+async def report_24h():
+    return await pool.fetchrow(
+        """SELECT (SELECT count(*) FROM gufo_users) AS users,
+                  (SELECT count(*) FROM gufo_users WHERE vip_until > now()) AS vips,
+                  (SELECT count(*) FROM gufo_users WHERE joined > now() - interval '1 day') AS new_users,
+                  (SELECT count(*) FROM gufo_payments
+                     WHERE NOT refunded AND created > now() - interval '1 day') AS sales,
+                  (SELECT coalesce(sum(stars),0) FROM gufo_payments
+                     WHERE NOT refunded AND created > now() - interval '1 day') AS stars,
+                  (SELECT count(*) FROM gufo_signals
+                     WHERE created > now() - interval '1 day') AS opened,
+                  (SELECT count(*) FROM gufo_signals WHERE status='open') AS open_now""")
+
+
+# ---------- backup ----------
+async def fetch_table(name: str):
+    """(نام ستون‌ها، ردیف‌ها) — name فقط از BACKUP_TABLES می‌آید."""
+    assert name in BACKUP_TABLES
+    async with pool.acquire() as c:
+        stmt = await c.prepare(f"SELECT * FROM {name}")
+        cols = [a.name for a in stmt.get_attributes()]
+        rows = await stmt.fetch()
+    return cols, [list(r.values()) for r in rows]

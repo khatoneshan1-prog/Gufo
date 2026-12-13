@@ -6,6 +6,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.types import BotCommand
 
+import backup
 import config
 import db
 import scanner
@@ -30,11 +31,12 @@ async def main():
         BotCommand(command="terms", description="قوانین"),
     ])
 
-    task = asyncio.create_task(scanner.run(bot))
+    tasks = [asyncio.create_task(scanner.run(bot)), asyncio.create_task(backup.run(bot))]
     try:
         await dp.start_polling(bot)
     finally:
-        task.cancel()
+        for t in tasks:
+            t.cancel()
         await market.close()
         await bot.session.close()
 

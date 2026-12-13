@@ -1,4 +1,4 @@
-"""بخش کاربر: منو، تحلیل، سیگنال‌های فعال، آمار، حساب."""
+"""بخش کاربر: منو، شکار جغد، تحلیل، آمار، حساب."""
 from aiogram import F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandStart
@@ -7,31 +7,14 @@ from aiogram.types import CallbackQuery, Message
 import config
 import db
 import keyboards as K
+import scanner
+import texts
 from data import market
-from strategy.signals import MARKET_FA, analyze, fmt, format_analysis
+from strategy.results import group, merge, realized_r, result_label, winrate
+from strategy.signals import (MARKET_FA, SIDE_FA, age_text, analyze, fmt, format_analysis,
+                              sig_from_row, sym_name)
 
 router = Router()
-
-WELCOME = (
-    "سلام {name} 👋\n\n"
-    "به ربات <b>تحلیل و سیگنال</b> خوش اومدی.\n"
-    "🪙 کریپتو (اسپات و فیوچرز، دیتای صرافی توبیت)\n"
-    "💱 فارکس و طلا\n\n"
-    "یه بازار انتخاب کن 👇"
-)
-
-HELP = (
-    "ℹ️ <b>راهنما</b>\n\n"
-    "۱. بازار (اسپات، فیوچرز یا فارکس) را انتخاب کنید.\n"
-    "۲. ارز یا جفت‌ارز و بعد تایم‌فریم را بزنید.\n"
-    "۳. ربات روند، RSI، MACD، حمایت/مقاومت را حساب می‌کند و اگر شرایط مناسب باشد "
-    "نقطه ورود، حد ضرر و ۳ تارگت می‌دهد.\n\n"
-    f"👤 کاربر رایگان: {config.FREE_DAILY_LIMIT} تحلیل در روز، بدون نمایش نقطه ورود.\n"
-    "💎 VIP: تحلیل نامحدود + نقطه ورود/استاپ/تارگت + ارسال خودکار سیگنال‌های جدید.\n\n"
-    "⚠️ هیچ سیگنالی تضمینی نیست. همیشه حد ضرر بگذارید و بیش از ۱ تا ۲٪ سرمایه را "
-    "در یک معامله ریسک نکنید.\n\n"
-    "پشتیبانی پرداخت: /paysupport\nقوانین: /terms"
-)
 
 
 async def edit(cb: CallbackQuery, text: str, markup=None):
@@ -42,29 +25,134 @@ async def edit(cb: CallbackQuery, text: str, markup=None):
             await cb.message.answer(text, reply_markup=markup)
 
 
+def _sum_line(s: dict) -> str:
+    return f"{s['total']} سیگنال · برد {winrate(s)}٪ · {s['r']:+.1f}R"
+
+
+def stat_line(stats: dict, mk: str) -> str:
+    s = stats.get(mk)
+    if not s or not s["total"]:
+        return f"📊 آمار {MARKET_FA[mk]}: هنوز سیگنال بسته‌شده‌ای نداریم"
+    return f"📊 نتیجه ۳۰ روزه {MARKET_FA[mk]}: {_sum_line(s)}"
+
+
 @router.message(CommandStart())
 async def start(m: Message):
     await db.upsert_user(m.from_user.id, m.from_user.username, m.from_user.full_name)
     vip = await db.is_vip(m.from_user.id)
-    await m.answer(WELCOME.format(name=m.from_user.first_name), reply_markup=K.main_menu(vip))
+    await m.answer(texts.WELCOME.format(name=m.from_user.first_name), reply_markup=K.main_menu(vip))
+
+
+@router.message(Command("help"))
+async def help_cmd(m: Message):
+    await m.answer(texts.ACCOUNT_HELP)
 
 
 @router.callback_query(F.data == "home")
 async def home(cb: CallbackQuery):
     vip = await db.is_vip(cb.from_user.id)
-    await edit(cb, WELCOME.format(name=cb.from_user.first_name), K.main_menu(vip))
+    await edit(cb, texts.WELCOME.format(name=cb.from_user.first_name), K.main_menu(vip))
     await cb.answer()
 
 
-@router.callback_query(F.data == "help")
-async def help_(cb: CallbackQuery):
-    await edit(cb, HELP, K.back_home())
+# ---------- شکار جغد ----------
+@router.callback_query(F.data == "owl")
+async def owl(cb: CallbackQuery):
+    vip = await db.is_vip(cb.from_user.id)
+    text = texts.OWL_INTRO.format(minutes=config.SCAN_INTERVAL_MIN, n=len(config.CRYPTO_COINS),
+                                  score=config.MIN_SCORE)
+    if vip:
+        last = scanner.STATE["last_scan"]
+        scan = age_text(last) if last else "هنوز اسکنی انجام نشده (بعد از روشن شدن ربات)"
+        text += "\n\n" + texts.OWL_ON.format(scan=scan)
+    else:
+        text += "\n\n" + texts.OWL_LOCK
+        total = merge((await db.stats(30)).values())
+        if total["total"]:
+            text += f"\n\n📊 ۳۰ روز اخیر: {_sum_line(total)}"
+    await edit(cb, text, K.owl_menu(vip))
     await cb.answer()
 
 
-@router.message(Command("help"))
-async def help_cmd(m: Message):
-    await m.answer(HELP)
+@router.callback_query(F.data == "active")
+async def active(cb: CallbackQuery):
+    if not await db.is_vip(cb.from_user.id):
+        await edit(cb, texts.OWL_LOCK, K.buy_vip())
+        return await cb.answer()
+    rows = await db.open_signals()
+    if not rows:
+        await edit(cb, "🔔 الان سیگنال بازی نداریم. جغد داره می‌پاد 🦉", K.back_owl())
+        return await cb.answer()
+    lines = [f"🔔 <b>سیگنال‌های باز ({len(rows)})</b>\n"]
+    for r in rows[:12]:
+        lines.append(
+            f"#{r['id']} {sym_name(r['market'], r['symbol'])} · {MARKET_FA[r['market']]} · "
+            f"{SIDE_FA[r['side']]} · {r['tf']} · {age_text(r['created'])}\n"
+            f"   ورود {fmt(r['entry'])} | استاپ {fmt(r['sl'])} | "
+            f"T {fmt(r['tp1'])} / {fmt(r['tp2'])} / {fmt(r['tp3'])} | خورده: {r['hit_tp']}")
+    await edit(cb, "\n".join(lines), K.back_owl())
+    await cb.answer()
+
+
+@router.callback_query(F.data == "stats")
+async def stats(cb: CallbackQuery):
+    rows = await db.closed_rows(30)
+    if not rows:
+        await edit(cb, "📊 هنوز سیگنال بسته‌شده‌ای نداریم. نتایج به‌محض بسته شدن سیگنال‌ها "
+                       "اینجا میاد، چه برد چه باخت.", K.back_owl())
+        return await cb.answer()
+    by_m = group(rows, lambda r: r["market"])
+    by_s = group(rows, lambda r: (r["market"], r["symbol"]))
+    lines = ["📊 <b>نتایج ۳۰ روز اخیر</b>", "همه‌ی سیگنال‌ها، برد و باخت.\n"]
+    for mk in ("spot", "futures", "forex"):
+        if mk in by_m:
+            lines.append(f"<b>{MARKET_FA[mk]}</b>: {_sum_line(by_m[mk])}")
+    lines.append(f"<b>جمع</b>: {_sum_line(merge(by_m.values()))}")
+    top = sorted(by_s.items(), key=lambda kv: (-kv[1]["total"], -kv[1]["r"]))[:8]
+    lines.append("\n<b>ارزها:</b>")
+    for (mk, sym), s in top:
+        lines.append(f"{sym_name(mk, sym)} ({MARKET_FA[mk]}): {_sum_line(s)}")
+    lines.append("\nℹ️ برد = حداقل تارگت ۱ · R: ریسک هر سیگنال = ۱R")
+    await edit(cb, "\n".join(lines), K.back_owl())
+    await cb.answer()
+
+
+@router.callback_query(F.data == "hist")
+async def hist(cb: CallbackQuery):
+    rows = await db.recent_closed(10)
+    if not rows:
+        await edit(cb, "🕘 هنوز سیگنال بسته‌شده‌ای نداریم.", K.back_owl())
+        return await cb.answer()
+    lines = ["🕘 <b>۱۰ سیگنال اخیر</b>\n"]
+    for r in rows:
+        icon, label = result_label(r["status"], r["hit_tp"])
+        lines.append(f"{icon} #{r['id']} {sym_name(r['market'], r['symbol'])} · "
+                     f"{'LONG' if r['side'] == 'LONG' else 'SHORT'} · {label} · "
+                     f"{realized_r(r['status'], r['hit_tp']):+.1f}R")
+    await edit(cb, "\n".join(lines), K.back_owl())
+    await cb.answer()
+
+
+@router.callback_query(F.data == "method")
+async def method(cb: CallbackQuery):
+    await edit(cb, texts.METHOD, K.back_owl())
+    await cb.answer()
+
+
+# ---------- حساب و راهنما ----------
+@router.callback_query(F.data.in_({"me", "help"}))
+async def me(cb: CallbackQuery):
+    u = await db.get_user(cb.from_user.id)
+    vip = await db.is_vip(cb.from_user.id)
+    if u and u["vip_until"] and u["vip_until"] > db.now():
+        status = f"💎 VIP تا {u['vip_until'].astimezone(config.TZ):%Y-%m-%d}"
+    elif vip:
+        status = "👑 ادمین"
+    else:
+        status = f"👤 رایگان (تحلیل امروز: {await db.free_left(cb.from_user.id)})"
+    await edit(cb, f"👤 <b>حساب من</b>\nآیدی: <code>{cb.from_user.id}</code>\nوضعیت: {status}\n\n"
+                   + texts.ACCOUNT_HELP, K.account(vip))
+    await cb.answer()
 
 
 # ---------- انتخاب بازار / نماد / تایم‌فریم ----------
@@ -72,7 +160,7 @@ async def help_cmd(m: Message):
 async def pick_market(cb: CallbackQuery):
     mk = cb.data.split(":")[1]
     if mk == "forex" and not config.TWELVEDATA_KEY:
-        await cb.answer("بخش فارکس هنوز فعال نشده.", show_alert=True)
+        await cb.answer(texts.FOREX_SOON, show_alert=True)
         return
     await edit(cb, f"<b>{MARKET_FA[mk]}</b> — یک نماد انتخاب کنید:", K.symbols(mk))
     await cb.answer()
@@ -81,8 +169,7 @@ async def pick_market(cb: CallbackQuery):
 @router.callback_query(F.data.startswith("s:"))
 async def pick_symbol(cb: CallbackQuery):
     _, mk, sym = cb.data.split(":", 2)
-    await edit(cb, f"<b>{sym}</b> | {MARKET_FA[mk]}\nتایم‌فریم را انتخاب کنید:",
-               K.timeframes(mk, sym))
+    await edit(cb, f"<b>{sym}</b> · {MARKET_FA[mk]}\nتایم‌فریم؟", K.timeframes(mk, sym))
     await cb.answer()
 
 
@@ -93,90 +180,37 @@ async def do_analysis(cb: CallbackQuery):
     vip = await db.is_vip(uid)
     left = None
     if not vip:
-        left = await db.use_free_quota(uid)
-        if left is None:
-            await edit(cb, "⛔️ سهمیه تحلیل رایگان امروز تمام شد.\n"
-                           "با VIP تحلیل نامحدود و سیگنال کامل بگیرید 👇", K.buy_vip())
-            await cb.answer()
-            return
+        left = await db.free_left(uid)
+        if left <= 0:
+            await edit(cb, texts.QUOTA_OVER, K.buy_vip())
+            return await cb.answer()
     await cb.answer("⏳ در حال تحلیل...")
     try:
         candles = await market.klines(mk, sym, tf, 300)
         an = analyze(candles, mk, sym, tf, config.MIN_SCORE)
     except Exception as e:  # noqa: BLE001
-        await edit(cb, f"❌ گرفتن داده ناموفق بود، کمی بعد دوباره امتحان کنید.\n<code>{e}</code>",
-                   K.timeframes(mk, sym))
-        return
+        await edit(cb, f"❌ گرفتن داده ناموفق بود، کمی بعد دوباره امتحان کنید.\n"
+                       f"<code>{e}</code>", K.timeframes(mk, sym))
+        return                                # سهمیه‌ی رایگان مصرف نمی‌شود
+    if not vip:
+        await db.use_free_quota(uid)
+        left -= 1
 
-    if vip:
-        text = format_analysis(an)
-    else:
-        sig = an.signal
-        an.signal = None
-        text = format_analysis(an)
-        if sig:
-            side = "خرید 🟢" if sig["side"] == "LONG" else "فروش 🔴"
-            text = text.replace(
-                "⏸ <b>فعلاً سیگنال ورود نیست</b> — شرایط به حد نصاب نرسیده. صبر بهترین پوزیشن است.",
-                f"🚨 <b>سیگنال {side} فعال است!</b>\n"
-                "🔒 نقطه ورود، حد ضرر و تارگت‌ها فقط برای VIP نمایش داده می‌شود.")
-        text += f"\n\n🎟 تحلیل رایگان باقی‌مانده امروز: {left}"
-    await edit(cb, text, K.after_analysis(mk, sym, tf))
-
-
-# ---------- سیگنال‌های فعال ----------
-@router.callback_query(F.data == "active")
-async def active(cb: CallbackQuery):
-    rows = await db.open_signals()
-    if not rows:
-        await edit(cb, "فعلاً سیگنال باز نداریم. اسکنر هر چند دقیقه بازار را بررسی می‌کند.",
-                   K.back_home())
-        return await cb.answer()
-    vip = await db.is_vip(cb.from_user.id)
-    lines = [f"🔔 <b>سیگنال‌های باز ({len(rows)})</b>\n"]
-    for r in rows[:15]:
-        side = "🟢 LONG" if r["side"] == "LONG" else "🔴 SHORT"
-        name = r["symbol"] if r["market"] == "forex" else f"{r['symbol']}/USDT"
-        head = f"#{r['id']} {name} | {MARKET_FA[r['market']]} | {side} | {r['tf']}"
-        if vip:
-            lines.append(f"{head}\n   ورود {fmt(r['entry'])} | استاپ {fmt(r['sl'])} | "
-                         f"TP {fmt(r['tp1'])} / {fmt(r['tp2'])} / {fmt(r['tp3'])} | "
-                         f"تارگت خورده: {r['hit_tp']}")
+    sid = age = None
+    if an.signal:
+        # اگر همین سیگنال از قبل باز است، همان مقادیر ثبت‌شده نشان داده می‌شود
+        row = await db.find_open(mk, sym, tf, an.signal["side"])
+        if row:
+            sid = row["id"]
+            an.signal = sig_from_row(row)
+            age = age_text(row["created"])
         else:
-            lines.append(f"{head}\n   🔒 جزئیات برای VIP")
-    await edit(cb, "\n".join(lines), K.back_home() if vip else K.buy_vip())
-    await cb.answer()
+            sid = await db.add_signal(mk, sym, tf, an.signal, broadcast=False)
+        await db.add_view(uid, sid)           # برای خبر دادن نتیجه‌ی بعدی
 
-
-# ---------- آمار ----------
-@router.callback_query(F.data == "stats")
-async def stats(cb: CallbackQuery):
-    data = await db.stats(30)
-    if not data:
-        await edit(cb, "📊 هنوز سیگنال بسته‌شده‌ای برای آمار نداریم.", K.back_home())
-        return await cb.answer()
-    lines = ["📊 <b>آمار ۳۰ روز اخیر</b>\n(برد = حداقل تارگت ۱ خورده)\n"]
-    for mk, s in data.items():
-        if not s["total"]:
-            continue
-        wr = s["win"] / s["total"] * 100
-        lines.append(f"<b>{MARKET_FA[mk]}</b>: {s['total']} سیگنال | "
-                     f"وین‌ریت {wr:.0f}% | تارگت ۳: {s['tp3']} | استاپ: {s['loss']}")
-    await edit(cb, "\n".join(lines), K.back_home())
-    await cb.answer()
-
-
-# ---------- حساب ----------
-@router.callback_query(F.data == "me")
-async def me(cb: CallbackQuery):
-    u = await db.get_user(cb.from_user.id)
-    vip = await db.is_vip(cb.from_user.id)
-    if vip and u and u["vip_until"]:
-        status = f"💎 VIP تا {u['vip_until']:%Y-%m-%d %H:%M} (UTC)"
-    elif vip:
-        status = "👑 ادمین"
-    else:
-        status = "👤 کاربر رایگان"
-    await edit(cb, f"👤 <b>حساب من</b>\n\nآیدی: <code>{cb.from_user.id}</code>\nوضعیت: {status}",
-               K.back_home() if vip else K.buy_vip())
-    await cb.answer()
+    text = format_analysis(an, locked=not vip,
+                           stat_line=stat_line(await db.stats(30), mk), sid=sid, age=age)
+    if not vip:
+        text += (f"\n🎟 تحلیل رایگان باقی‌مانده‌ی امروز: {left}" if left
+                 else "\n🎟 تحلیل رایگان امروز تموم شد · VIP = نامحدود")
+    await edit(cb, text, K.after_analysis(mk, sym, tf, upsell=bool(an.signal) and not vip))

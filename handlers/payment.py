@@ -6,23 +6,13 @@ from aiogram.types import CallbackQuery, LabeledPrice, Message, PreCheckoutQuery
 import config
 import db
 import keyboards as K
+import texts
 
 router = Router()
 
-VIP_TEXT = (
-    "💎 <b>اشتراک VIP</b>\n\n"
-    "✅ تحلیل نامحدود در همه بازارها\n"
-    "✅ نقطه ورود، حد ضرر و ۳ تارگت\n"
-    "✅ اهرم پیشنهادی برای فیوچرز\n"
-    "✅ ارسال خودکار سیگنال‌های جدید به پیوی شما\n"
-    "✅ اطلاع‌رسانی خوردن تارگت و استاپ\n\n"
-    "پرداخت با ⭐ استارز تلگرام. یک پلن انتخاب کنید:"
-)
-
-
 @router.callback_query(F.data == "vip")
 async def vip_menu(cb: CallbackQuery):
-    await cb.message.edit_text(VIP_TEXT, reply_markup=K.plans())
+    await cb.message.edit_text(texts.VIP_TEXT, reply_markup=K.plans())
     await cb.answer()
 
 
@@ -60,7 +50,7 @@ async def paid(m: Message, bot: Bot):
     await db.add_payment(m.from_user.id, key, sp.total_amount, sp.telegram_payment_charge_id)
     until = await db.add_vip(m.from_user.id, plan["days"])
     await m.answer(f"🎉 پرداخت موفق!\n💎 VIP شما تا <b>{until:%Y-%m-%d}</b> فعال شد.\n"
-                   "از این به بعد سیگنال‌های جدید خودکار برایتان ارسال می‌شود.",
+                   "💎🦉 از این به بعد سیگنال‌های شکار جغد خودکار برایتان ارسال می‌شود.",
                    reply_markup=K.main_menu(True))
     for admin in config.ADMIN_IDS:
         try:

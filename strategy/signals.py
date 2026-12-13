@@ -10,6 +10,7 @@
 حد ضرر بر اساس ATR و تارگت‌ها بر اساس نسبت ریسک به ریوارد (1R/2R/3R).
 """
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 
 from .indicators import atr, ema, macd, rsi, swing_levels
 
@@ -148,45 +149,73 @@ def fmt(x: float) -> str:
 
 
 MARKET_FA = {"spot": "اسپات", "futures": "فیوچرز", "forex": "فارکس"}
+SIDE_FA = {"LONG": "🟢 LONG (خرید)", "SHORT": "🔴 SHORT (فروش)"}
 
 
-def format_analysis(an: Analysis) -> str:
-    sym = an.symbol if an.market == "forex" else f"{an.symbol}/USDT"
+def sym_name(market: str, symbol: str) -> str:
+    return symbol if market == "forex" else f"{symbol}/USDT"
+
+
+def age_text(created) -> str:
+    mins = int((datetime.now(timezone.utc) - created).total_seconds() // 60)
+    if mins < 60:
+        return f"{max(mins, 1)} دقیقه پیش"
+    if mins < 1440:
+        return f"{mins // 60} ساعت پیش"
+    return f"{mins // 1440} روز پیش"
+
+
+def sig_from_row(row) -> dict:
+    """ساختن دیکشنری سیگنال از ردیف دیتابیس (مقادیر ثبت‌شده، نه قیمت لحظه‌ای)."""
+    entry, sl = row["entry"], row["sl"]
+    return {"side": row["side"], "entry": entry, "sl": sl,
+            "tps": [row["tp1"], row["tp2"], row["tp3"]], "score": row["score"],
+            "sl_pct": abs(entry - sl) / entry * 100, "leverage": row["leverage"]}
+
+
+def format_signal_block(sig: dict, market: str, sid: int | None = None,
+                        age: str | None = None, locked: bool = False) -> str:
+    head = f"🚨 <b>سیگنال{f' #{sid}' if sid else ''}: {SIDE_FA[sig['side']]}</b> · قدرت {sig['score']}"
+    if age:
+        head += f" · {age}"
+    out = [head]
+    if locked:
+        if market == "futures" and sig.get("leverage"):
+            out.append(f"⚙️ اهرم پیشنهادی: حداکثر {sig['leverage']}x (ایزوله)")
+        out.append("🔒 ورود، استاپ و تارگت‌ها فقط برای VIP")
+        return "\n".join(out)
+    out.append(f"🎯 ورود <code>{fmt(sig['entry'])}</code> | "
+               f"🛑 استاپ <code>{fmt(sig['sl'])}</code> ({sig['sl_pct']:.2f}%)")
+    out.append("✅ تارگت‌ها: " + " · ".join(f"<code>{fmt(t)}</code>" for t in sig["tps"]))
+    if market == "futures" and sig.get("leverage"):
+        out.append(f"⚙️ اهرم: حداکثر {sig['leverage']}x (ایزوله)")
+    out.append("📌 بعد از تارگت ۱، استاپ را روی نقطه ورود بگذارید.")
+    return "\n".join(out)
+
+
+def format_analysis(an: Analysis, locked: bool = False, stat_line: str | None = None,
+                    sid: int | None = None, age: str | None = None) -> str:
     lines = [
-        f"📊 <b>تحلیل {sym}</b> | {MARKET_FA[an.market]} | تایم‌فریم {an.tf}",
-        "",
-        f"💰 قیمت: <code>{fmt(an.price)}</code>",
-        f"🧭 روند: {an.trend}",
-        f"📈 RSI: {an.rsi:.1f}",
+        f"📊 <b>{sym_name(an.market, an.symbol)}</b> · {MARKET_FA[an.market]} · {an.tf}",
+        f"💰 <code>{fmt(an.price)}</code> | {an.trend} | RSI {an.rsi:.0f}",
     ]
+    lv = []
     if an.support:
-        lines.append(f"🟢 حمایت نزدیک: <code>{fmt(an.support)}</code>")
+        lv.append(f"🟢 حمایت <code>{fmt(an.support)}</code>")
     if an.resistance:
-        lines.append(f"🔴 مقاومت نزدیک: <code>{fmt(an.resistance)}</code>")
-    lines += ["", f"امتیاز خرید: <b>{an.long_score}</b>/100   امتیاز فروش: <b>{an.short_score}</b>/100"]
-    reasons = an.reasons_long if an.long_score >= an.short_score else an.reasons_short
+        lv.append(f"🔴 مقاومت <code>{fmt(an.resistance)}</code>")
+    if lv:
+        lines.append(" · ".join(lv))
+    lines.append(f"امتیاز خرید <b>{an.long_score}</b> | فروش <b>{an.short_score}</b> (از ۱۰۰)")
+    reasons = (an.reasons_long if an.long_score >= an.short_score else an.reasons_short)[:3]
     if reasons:
-        lines.append("")
-        lines += [f"• {x}" for x in reasons]
+        lines.append("• " + " · ".join(reasons))
     lines.append("")
     if an.signal:
-        lines.append(format_signal_block(an.signal, an.market))
+        lines.append(format_signal_block(an.signal, an.market, sid, age, locked))
     else:
-        lines.append("⏸ <b>فعلاً سیگنال ورود نیست</b> — شرایط به حد نصاب نرسیده. صبر بهترین پوزیشن است.")
-    lines += ["", "⚠️ <i>این تحلیل خودکار است و توصیه مالی نیست. مدیریت سرمایه با خودتان.</i>"]
+        lines.append("⏸ <b>فعلاً سیگنال ورود نیست</b> — شرایط کامل نشده؛ صبر هم یه پوزیشنه.")
+    if stat_line:
+        lines += ["", stat_line]
+    lines.append("<i>⚠️ توصیه مالی نیست.</i>")
     return "\n".join(lines)
-
-
-def format_signal_block(sig: dict, market: str) -> str:
-    emoji = "🟢 LONG (خرید)" if sig["side"] == "LONG" else "🔴 SHORT (فروش)"
-    out = [
-        f"🚨 <b>سیگنال: {emoji}</b>   قدرت: {sig['score']}/100",
-        f"🎯 ورود: <code>{fmt(sig['entry'])}</code>",
-        f"🛑 حد ضرر: <code>{fmt(sig['sl'])}</code>  ({sig['sl_pct']:.2f}%)",
-    ]
-    for i, tp in enumerate(sig["tps"], 1):
-        out.append(f"✅ تارگت {i}: <code>{fmt(tp)}</code>")
-    if market == "futures" and sig.get("leverage"):
-        out.append(f"⚙️ اهرم پیشنهادی: حداکثر {sig['leverage']}x (ایزوله)")
-    out.append("📌 بعد از تارگت ۱، استاپ را به نقطه ورود ببرید.")
-    return "\n".join(out)

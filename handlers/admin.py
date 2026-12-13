@@ -1,13 +1,4 @@
-"""بخش ادمین.
-
-/admin                     آمار کلی
-/givevip <user_id> <days>  دادن VIP دستی
-/takevip <user_id> <days>  کم کردن روز VIP
-/refund <user_id> <charge_id>  بازگرداندن استارز
-/broadcast                 روی یک پیام ریپلای کنید تا برای همه ارسال شود
-/broadcast_vip             ارسال فقط برای VIPها
-/scan                      اجرای دستی اسکنر
-"""
+"""بخش ادمین (فقط آیدی‌های ADMIN_IDS)."""
 import asyncio
 
 from aiogram import Bot, Router
@@ -20,6 +11,17 @@ import db
 router = Router()
 router.message.filter(lambda m: m.from_user and m.from_user.id in config.ADMIN_IDS)
 
+ADMIN_HELP = (
+    "/givevip id days — دادن VIP (حتی به کسی که هنوز ربات را استارت نکرده)\n"
+    "/takevip id days — کم کردن روز VIP\n"
+    "/refund id charge_id — بازگرداندن استارز\n"
+    "/broadcast — روی یک پیام ریپلای کنید تا برای همه ارسال شود\n"
+    "/broadcast_vip — همان، فقط برای VIPها\n"
+    "/scan — اسکن دستی بازار\n"
+    "/backup — بکاپ همین الان\n"
+    "/report — گزارش ۲۴ ساعت اخیر"
+)
+
 
 @router.message(Command("admin"))
 async def admin(m: Message):
@@ -29,8 +31,7 @@ async def admin(m: Message):
         f"👥 کاربران: {s['users']}  (امروز +{s['new_today']})\n"
         f"💎 VIP فعال: {s['vips']}\n"
         f"⭐ درآمد کل: {s['stars_total']} | ۳۰ روز: {s['stars_month']}\n"
-        f"🔔 سیگنال باز: {s['open_signals']}\n\n"
-        + (__doc__.split("\n\n", 1)[1]))
+        f"🔔 سیگنال باز: {s['open_signals']}\n\n" + ADMIN_HELP)
 
 
 @router.message(Command("givevip"))
@@ -39,14 +40,14 @@ async def givevip(m: Message, command: CommandObject, bot: Bot):
         uid, days = map(int, command.args.split())
     except (AttributeError, ValueError):
         return await m.answer("فرمت: /givevip 123456 30")
-    if not await db.get_user(uid):
-        return await m.answer("این کاربر هنوز ربات را استارت نکرده.")
+    await db.ensure_user(uid)
     until = await db.add_vip(uid, days)
-    await m.answer(f"✅ VIP کاربر {uid} تا {until:%Y-%m-%d} تمدید شد.")
+    note = ""
     try:
-        await bot.send_message(uid, f"🎁 اشتراک VIP شما تا {until:%Y-%m-%d} فعال شد!")
+        await bot.send_message(uid, f"🎁 اشتراک VIP شما تا {until.astimezone(config.TZ):%Y-%m-%d} فعال شد!")
     except Exception:  # noqa: BLE001
-        pass
+        note = "\n(پیام به کاربر نرسید؛ احتمالاً هنوز ربات را استارت نکرده، ولی VIP ثبت شد.)"
+    await m.answer(f"✅ VIP کاربر {uid} تا {until.astimezone(config.TZ):%Y-%m-%d} فعال است.{note}")
 
 
 @router.message(Command("takevip"))
@@ -110,3 +111,16 @@ async def scan_now(m: Message, bot: Bot):
     await m.answer("⏳ اسکن دستی شروع شد...")
     n = await scan_once(bot, include_forex=True)
     await m.answer(f"✅ اسکن تمام شد. سیگنال جدید: {n}")
+
+
+@router.message(Command("backup"))
+async def backup_now(m: Message, bot: Bot):
+    import backup
+    await m.answer("⏳ در حال ساخت بکاپ...")
+    await backup.send_backup(bot)
+
+
+@router.message(Command("report"))
+async def report_now(m: Message, bot: Bot):
+    import backup
+    await backup.send_report(bot)
