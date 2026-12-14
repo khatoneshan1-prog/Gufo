@@ -21,7 +21,8 @@ ADMIN_HELP = (
     "/backup — بکاپ همین الان\n"
     "/report — گزارش ۲۴ ساعت اخیر\n"
     "/manual — عملکرد تحلیل‌های دستی در برابر اسکنر\n"
-    "/backtest [روز] [تایم‌فریم] — بک‌تست روی دیتای واقعی توبیت (پیش‌فرض: 90 1h)"
+    "/backtest [روز] [تایم‌فریم] — بک‌تست روی دیتای واقعی توبیت (پیش‌فرض: 90 1h)\n"
+    "/lab [روز] [تایم‌فریم] — مقایسه‌ی حمایت/مقاومت، اوردر بلاک، ترند لاین، ICT، RTM و ..."
 )
 
 
@@ -155,4 +156,28 @@ async def backtest_cmd(m: Message, command: CommandObject):
         result = await backtest.run(days, tf, progress)
     except Exception as e:  # noqa: BLE001
         return await status.edit_text(f"❌ بک‌تست ناموفق: <code>{e}</code>")
+    await status.edit_text(result)
+
+
+@router.message(Command("lab"))
+async def lab_cmd(m: Message, command: CommandObject):
+    import backtest
+    days, tf = 120, "1h"
+    for part in (command.args or "").split():
+        if part.isdigit():
+            days = int(part)
+        elif part in backtest.TF_MS and part != "1d":
+            tf = part
+    days = max(30, min(days, 365 if tf != "15m" else 30))
+    status = await m.answer(f"⏳ آزمایشگاه {days} روزه روی {tf} شروع شد؛ چند دقیقه طول می‌کشه...")
+
+    async def progress(text: str):
+        try:
+            await status.edit_text(f"⏳ {text}")
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        result = await backtest.run_lab(days, tf, progress)
+    except Exception as e:  # noqa: BLE001
+        return await status.edit_text(f"❌ آزمایشگاه ناموفق: <code>{e}</code>")
     await status.edit_text(result)

@@ -38,6 +38,31 @@ def _trend_series(htf_candles: list[dict]):
     return at
 
 
+def _resolve(candles, i, sig, n, max_hold, fee, coin):
+    """نتیجه‌ی یک سیگنال روی کندل‌های بعد از i؛ (معامله, اندیس کندل خروج)."""
+    long_ = sig["side"] == "LONG"
+    entry, sl, tps = sig["entry"], sig["sl"], sig["tps"]
+    risk_frac = abs(entry - sl) / entry
+    hit, stop, status, k = 0, sl, "expired", min(n - 1, i + max_hold)
+    for j in range(i + 1, min(n, i + 1 + max_hold)):
+        hi, lo = candles[j]["h"], candles[j]["l"]
+        if (lo <= stop) if long_ else (hi >= stop):      # استاپ اول (محتاطانه)
+            status, k = ("be" if hit >= 1 else "sl"), j
+            break
+        while hit < 3 and ((hi >= tps[hit]) if long_ else (lo <= tps[hit])):
+            hit += 1
+            stop = entry
+        if hit == 3:
+            status, k = "tp3", j
+            break
+    else:
+        k = min(n - 1, i + max_hold)
+    r_gross = realized_r(status, hit)
+    r_net = r_gross - (2 * fee / risk_frac if risk_frac else 0)
+    return {"coin": coin, "side": sig["side"], "t": candles[i]["t"], "status": status, "hit": hit,
+            "r": r_gross, "r_net": r_net}, k
+
+
 def simulate(candles, tf, coin, mode, htf_candles=None, btc_htf_candles=None,
              fee=None, cooldown_h=None) -> list[dict]:
     """سیگنال‌های یک ارز را روی گذشته شبیه‌سازی می‌کند و لیست معاملات را برمی‌گرداند."""
@@ -66,28 +91,9 @@ def simulate(candles, tf, coin, mode, htf_candles=None, btc_htf_candles=None,
         if not sig:
             i += 1
             continue
-        long_ = sig["side"] == "LONG"
-        entry, sl, tps = sig["entry"], sig["sl"], sig["tps"]
-        risk_frac = abs(entry - sl) / entry
-        hit, stop, status, k = 0, sl, "expired", min(n - 1, i + max_hold)
-        for j in range(i + 1, min(n, i + 1 + max_hold)):
-            hi, lo = candles[j]["h"], candles[j]["l"]
-            if (lo <= stop) if long_ else (hi >= stop):      # استاپ اول (محتاطانه)
-                status, k = ("be" if hit >= 1 else "sl"), j
-                break
-            while hit < 3 and ((hi >= tps[hit]) if long_ else (lo <= tps[hit])):
-                hit += 1
-                stop = entry
-            if hit == 3:
-                status, k = "tp3", j
-                break
-        else:
-            k = min(n - 1, i + max_hold)
-        r_gross = realized_r(status, hit)
-        r_net = r_gross - (2 * fee / risk_frac if risk_frac else 0)
-        trades.append({"coin": coin, "side": sig["side"], "t": t, "status": status, "hit": hit,
-                       "r": r_gross, "r_net": r_net})
-        i = k + 1 + (cool if status == "sl" else 0)
+        trade, k = _resolve(candles, i, sig, n, max_hold, fee, coin)
+        trades.append(trade)
+        i = k + 1 + (cool if trade["status"] == "sl" else 0)
     return trades
 
 
@@ -167,3 +173,117 @@ async def run(days: int, tf: str, progress=None) -> str:
         out.append("✅ v2 در این بازه خالص مثبت بوده؛ ولی این فقط گذشته‌ست و تضمین آینده نیست. "
                    "قبل از فروش چند هفته نتیجه‌ی زنده را هم ببینید.")
     return "\n".join(out)
+
+
+# ---------------- آزمایشگاه: مقایسه‌ی چند استراتژی ----------------
+def simulate_lab(ctx, tf, coin, name, htf_candles=None, fee=None, cooldown_h=None) -> list[dict]:
+    """اجرای یک آشکارساز lab روی ارز؛ اگر htf_candles بدهیم فقط سیگنال هم‌جهت روند بالاتر می‌ماند."""
+    from strategy.lab import LAB
+    fee = config.BT_FEE if fee is None else fee
+    cooldown_h = config.COOLDOWN_H if cooldown_h is None else cooldown_h
+    det = LAB[name]
+    candles, n = ctx.c, ctx.n
+    tf_ms = TF_MS[tf]
+    htf_tf = HTF.get(tf)
+    htf_ms = TF_MS[htf_tf] if htf_tf else None
+    htf_at = _trend_series(htf_candles) if htf_candles else None
+    max_hold = 7 * 86_400_000 // tf_ms
+    cool = int(cooldown_h * 3_600_000 // tf_ms)
+    trades, i = [], WARMUP
+    while i < n - 1:
+        sig = det(ctx, i)
+        if sig and htf_at and htf_ms:
+            want = "up" if sig["side"] == "LONG" else "down"
+            if htf_at(candles[i]["t"], tf_ms, htf_ms) != want:
+                sig = None
+        if not sig:
+            i += 1
+            continue
+        trade, k = _resolve(candles, i, sig, n, max_hold, fee, coin)
+        trades.append(trade)
+        i = k + 1 + (cool if trade["status"] == "sl" else 0)
+    return trades
+
+
+def lab_row(trades: list[dict], split_t: int) -> dict:
+    counted = [x for x in trades if not (x["status"] == "expired" and x["hit"] == 0)]
+
+    def avg(xs):
+        return sum(x["r_net"] for x in xs) / len(xs) if xs else None
+    first = [x for x in counted if x["t"] < split_t]
+    second = [x for x in counted if x["t"] >= split_t]
+    n = len(counted)
+    return {"n": n, "win": round(100 * sum(1 for x in counted if x["hit"] >= 1) / n) if n else 0,
+            "net": sum(x["r_net"] for x in counted), "avg": avg(counted),
+            "a1": avg(first), "a2": avg(second), "n1": len(first), "n2": len(second)}
+
+
+def lab_verdict(r: dict) -> str:
+    if r["n"] < 40:
+        return "❔"                                   # نمونه کم
+    if r["avg"] > 0.05 and (r["a1"] or 0) > 0 and (r["a2"] or 0) > 0:
+        return "✅"
+    if r["avg"] > 0:
+        return "🟡"
+    return "❌"
+
+
+async def run_lab(days: int, tf: str, progress=None) -> str:
+    from strategy.lab import LAB, NAMES_FA, Ctx
+    from ui import ltr, rtl
+
+    def r_str(x):
+        return ltr(f"{x:+.2f}R")
+    tf_ms = TF_MS[tf]
+    total = min(days * 86_400_000 // tf_ms + 300, MAX_CANDLES)
+    htf_tf = HTF.get(tf)
+    htf_total = (total * tf_ms // TF_MS[htf_tf] + 300) if htf_tf else 0
+    coins = config.CRYPTO_COINS
+    data, htf_data = {}, {}
+    for idx, coin in enumerate(coins):
+        data[coin] = (await market.toobit_history(coin, "futures", tf, total))[:-1]
+        if htf_tf:
+            htf_data[coin] = (await market.toobit_history(coin, "futures", htf_tf, htf_total))[:-1]
+        if progress:
+            await progress(f"📥 دیتا {idx + 1}/{len(coins)}")
+    usable = [c for c in coins if len(data[c]) >= WARMUP + 20]
+    ctxs = {c: Ctx(data[c], seed=k + 1) for k, c in enumerate(usable)}
+    t0 = min(data[c][0]["t"] for c in usable)
+    t1 = max(data[c][-1]["t"] for c in usable)
+    split_t = t0 + int(0.6 * (t1 - t0))
+
+    rows = []
+    for name in LAB:
+        for use_htf in ((False,) if name == "rand" else (False, True)):
+            trades = []
+            for c in usable:
+                trades += await asyncio.to_thread(
+                    simulate_lab, ctxs[c], tf, c, name, htf_data.get(c) if use_htf else None)
+            label = NAMES_FA[name] + (" + روند بالاتر" if use_htf else "")
+            rows.append((label, lab_row(trades, split_t)))
+            if progress:
+                await progress(f"⚙️ {label}")
+    base = []
+    for c in usable:
+        base += await asyncio.to_thread(simulate, data[c], tf, c, "v2", htf_data.get(c), None)
+    rows.append(("v2 فعلی ربات", lab_row(base, split_t)))
+
+    rows.sort(key=lambda x: (x[1]["avg"] if x[1]["avg"] is not None else -9), reverse=True)
+    real_days = min(len(data[c]) for c in usable) * tf_ms / 86_400_000
+    out = [f"🧪 <b>آزمایشگاه استراتژی</b> · فیوچرز · {tf} · {len(usable)} ارز · {real_days:.0f} روز",
+           f"کارمزد {config.BT_FEE * 100:.2f}٪ هر طرف · میانگین = R خالص هر معامله\n"
+           "هر ردیف: تعداد · برد · میانگین · نیمه‌ی اول ← نیمه‌ی دوم زمان\n"]
+    for label, r in rows:
+        if not r["n"]:
+            out.append(f"❔ <b>{label}</b>: سیگنالی نداد")
+            continue
+        h1 = r_str(r["a1"]) if r["a1"] is not None else "-"
+        h2 = r_str(r["a2"]) if r["a2"] is not None else "-"
+        out.append(f"{lab_verdict(r)} <b>{label}</b>\n   {r['n']} معامله · برد {r['win']}٪ · "
+                   f"میانگین {r_str(r['avg'])} · خالص {r_str(r['net'])}\n   نیمه‌ها: {h1} ← {h2}")
+    out += ["",
+            "✅ = میانگین مثبت در کل و در هر دو نیمه (و ≥۴۰ معامله)  ·  🟡 فقط کل مثبت  ·  ❌ منفی  ·  ❔ نمونه کم",
+            "⚠️ چندین روش را روی یک داده سنجیدیم؛ بهترین‌شان ممکنه فقط شانسی خوب باشه. "
+            "«تصادفی» را مبنا بگیر: روشی که از اون بهتر نباشه لبه نداره. هیچ روشی را قبل از چند هفته "
+            "نتیجه‌ی زنده (حالت آزمایشی) نفروش."]
+    return rtl("\n".join(out))
