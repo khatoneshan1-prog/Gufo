@@ -171,14 +171,14 @@ async def find_open(market, symbol, tf, side):
            ORDER BY created DESC LIMIT 1""", market, symbol, tf, side)
 
 
-async def add_signal(market, symbol, tf, sig, broadcast=True, src="scan") -> int:
+async def add_signal(market, symbol, tf, sig, broadcast=True, src="scan", ver=None) -> int:
     tp = sig["tps"]
     return await pool.fetchval(
         """INSERT INTO gufo_signals(market, symbol, tf, side, entry, sl, tp1, tp2, tp3,
                                     score, leverage, broadcast, src, ver)
            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id""",
         market, symbol, tf, sig["side"], sig["entry"], sig["sl"], tp[0], tp[1], tp[2],
-        sig["score"], sig.get("leverage"), broadcast, src, config.STRATEGY_VER)
+        sig["score"], sig.get("leverage"), broadcast, src, ver or config.STRATEGY_VER)
 
 
 async def promote(sid):
@@ -244,6 +244,21 @@ async def last_closed_for(market, symbol, n: int = 2):
         """SELECT status, hit_tp, closed FROM gufo_signals
            WHERE market=$1 AND symbol=$2 AND src='scan' AND status IN ('sl','be','tp3')
            ORDER BY closed DESC LIMIT $3""", market, symbol, n)
+
+
+async def last_paper_closed(market, symbol):
+    """آخرین سیگنال آزمایشی (v3) بسته‌شده‌ی یک ارز برای توقف بعد از استاپ."""
+    return await pool.fetchrow(
+        """SELECT status, closed FROM gufo_signals
+           WHERE market=$1 AND symbol=$2 AND src='paper' AND status IN ('sl','be','tp3')
+           ORDER BY closed DESC LIMIT 1""", market, symbol)
+
+
+async def paper_rows(days: int = 365):
+    return await pool.fetch(
+        """SELECT id, market, symbol, tf, side, status, hit_tp, entry, sl, exit_price, created, closed
+           FROM gufo_signals WHERE src='paper' AND created > now() - make_interval(days => $1)
+           ORDER BY created DESC""", days)
 
 
 async def open_dir_count(side: str) -> int:

@@ -289,3 +289,8 @@ LAB = {"sr": det_sr, "ob": det_ob, "tl": det_tl, "ict": det_ict, "rtm": det_rtm,
        "mix": det_mix, "rand": det_rand}
 NAMES_FA = {"sr": "حمایت/مقاومت", "ob": "اوردر بلاک", "tl": "ترند لاین", "ict": "ICT (سوییپ+MSS)",
             "rtm": "RTM / عرضه‌وتقاضا", "mix": "ترکیبی", "rand": "تصادفی (خط پایه)"}
+
+
+from . import lab2  # noqa: E402  (ثبت استراتژی‌های بیشتر)
+LAB.update(lab2.DETS)
+NAMES_FA.update(lab2.NAMES)

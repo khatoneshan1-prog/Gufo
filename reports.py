@@ -16,7 +16,7 @@ def _fmt_group(g: dict, order=None) -> str:
 
 async def admin_breakdown() -> str:
     cur = await db.closed_rows(30, ver=config.STRATEGY_VER)
-    allv = await db.closed_rows(365)
+    allv = [r for r in await db.closed_rows(365) if r["src"] != "paper"]
     man = [r for r in cur if r["src"] == "manual"]
     scan = [r for r in cur if r["src"] == "scan"]
 
@@ -39,3 +39,29 @@ async def admin_breakdown() -> str:
         out.append("📦 <b>همه‌ی نسخه‌ها از ابتدا</b>: " + sum_line(tot))
     out.append("\nℹ️ آمار عمومی فقط سیگنال‌های نسخه‌ی فعلی را نشان می‌دهد؛ این صفحه همه را.")
     return "\n".join(out)
+
+
+async def v3_report() -> str:
+    """گزارش ادمین: عملکرد زنده‌ی v3 (آزمایشی) از ابتدا."""
+    from strategy.results import group, realized_r, summarize, winrate
+    from ui import card, head, ltr, page, r_str
+    rows = await db.paper_rows()
+    open_n = sum(1 for r in rows if r["status"] == "open")
+    closed = [r for r in rows if r["status"] != "open" and not (r["status"] == "expired" and r["hit_tp"] == 0)]
+    if not closed:
+        return page(head("🧪", "v3 آزمایشی", "ترند لاین + روند بالاتر"),
+                    f"هنوز سیگنال بسته‌شده‌ای نداریم. باز: {open_n}")
+    tot = summarize(closed)
+    avg = tot["r"] / tot["total"]
+    by_side = group(closed, lambda r: r["side"])
+    by_coin = group(closed, lambda r: r["symbol"])
+    sides = [f"{k}: {v['total']} · برد {ltr(str(winrate(v)) + '%')} · {r_str(v['r'])}" for k, v in by_side.items()]
+    coins = [f"▫️ {k}: {v['total']} · {r_str(v['r'])}" for k, v in
+             sorted(by_coin.items(), key=lambda kv: -kv[1]["total"])]
+    note = "نمونه‌ی کم؛ هنوز نتیجه‌گیری نکن." if tot["total"] < 30 else \
+        "بک‌تست میانگین ‎+0.13 تا +0.19R‎ (بعد از کارمزد) داشت؛ R زنده قبل از کارمزد است (حدود ۰.۰۶R کم کن)."
+    return page(head("🧪", "v3 آزمایشی", "ترند لاین + روند بالاتر · از ابتدا"),
+                card([f"📈 {tot['total']} سیگنال · برد {ltr(str(winrate(tot)) + '%')}",
+                      f"🧮 جمع {r_str(tot['r'])} · میانگین {ltr(f'{avg:+.2f}R')}",
+                      f"🔔 باز: {open_n}"]),
+                "\n".join(sides), "\n".join(coins), f"<i>{note}</i>")

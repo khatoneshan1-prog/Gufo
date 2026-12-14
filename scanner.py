@@ -23,6 +23,7 @@ import db
 import keyboards as K
 from data import market
 from data.context import get_context
+from strategy.lab import Ctx, det_tl
 from strategy.results import realized_r
 from strategy.signals import (DISCLAIMER, MARKET_FA, analyze, event_text, format_signal_block,
                               sig_from_row, stat_line, sym_name)
@@ -60,6 +61,9 @@ async def _send_vips(bot: Bot, text: str) -> set[int]:
 
 async def _event(bot: Bot, s, vip_text: str, free_text: str, buy: bool):
     """خبر یک رویداد سیگنال: VIPها (اگر سیگنال ارسال‌شده است) + همه‌ی کسانی که در تحلیل دیده‌اند."""
+    if s["src"] == "paper":                      # v3 آزمایشی: فقط برای ادمین‌ها
+        await _notify_admins(bot, "🧪 <b>آزمایشی v3</b>\n" + vip_text)
+        return
     sent: set[int] = set()
     if s["broadcast"]:
         sent = await _send_vips(bot, vip_text)
@@ -105,6 +109,33 @@ async def _update_mode(bot: Bot) -> bool:
         elif not first:
             await _notify_admins(bot, page(head("▶️", "ارسال خودکار دوباره فعال شد")))
     return paper
+
+
+async def scan_v3(bot: Bot) -> int:
+    """v3 (ترند لاین + هم‌جهت با روند تایم‌فریم بالاتر): فقط ثبت آزمایشی و اطلاع به ادمین‌ها."""
+    new, tf = 0, config.SCAN_TIMEFRAME
+    for sym in config.CRYPTO_COINS:
+        try:
+            if any(r["src"] == "paper" for r in await db.open_for("futures", sym)):
+                continue
+            last = await db.last_paper_closed("futures", sym)
+            if last and last["status"] == "sl" and \
+                    (db.now() - last["closed"]).total_seconds() / 3600 < config.COOLDOWN_H:
+                continue
+            candles = (await market.klines("futures", sym, tf, 300))[:-1]
+            ctx = await get_context("futures", sym, tf)
+            sig = det_tl(Ctx(candles), len(candles) - 1)
+            if not sig or ctx["htf"] != ("up" if sig["side"] == "LONG" else "down"):
+                continue
+            sid = await db.add_signal("futures", sym, tf, sig, broadcast=False, src="paper", ver=3)
+            new += 1
+            await _notify_admins(bot, page(
+                head("🧪", "سیگنال آزمایشی v3", f"{sym_name('futures', sym)} · ترند لاین + روند بالاتر"),
+                format_signal_block(sig, "futures", sid), "فقط ثبت و پیگیری می‌شه؛ برای کاربران نمی‌ره."))
+        except Exception as e:  # noqa: BLE001
+            log.warning("v3 %s: %s", sym, e)
+        await asyncio.sleep(0.3)
+    return new
 
 
 async def scan_once(bot: Bot, include_forex: bool) -> int:
@@ -157,6 +188,8 @@ async def scan_once(bot: Bot, include_forex: bool) -> int:
         except Exception as e:  # noqa: BLE001
             log.warning("scan %s %s: %s", mk, sym, e)
         await asyncio.sleep(8 if mk == "forex" else 0.3)   # Twelve Data: ۸ درخواست در دقیقه
+    if config.V3_PAPER:
+        await scan_v3(bot)
     STATE["last_scan"] = db.now()
     return new
 

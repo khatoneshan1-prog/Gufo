@@ -22,6 +22,7 @@ ADMIN_HELP = (
     "/report — گزارش ۲۴ ساعت اخیر\n"
     "/manual — عملکرد تحلیل‌های دستی در برابر اسکنر\n"
     "/backtest [روز] [تایم‌فریم] — بک‌تست روی دیتای واقعی توبیت (پیش‌فرض: 90 1h)\n"
+    "/v3 — عملکرد زنده‌ی استراتژی آزمایشی v3 (ترند لاین + روند بالاتر)\n"
     "/lab [روز] [تایم‌فریم] — مقایسه‌ی حمایت/مقاومت، اوردر بلاک، ترند لاین، ICT، RTM و ..."
 )
 
@@ -180,4 +181,20 @@ async def lab_cmd(m: Message, command: CommandObject):
         result = await backtest.run_lab(days, tf, progress)
     except Exception as e:  # noqa: BLE001
         return await status.edit_text(f"❌ آزمایشگاه ناموفق: <code>{e}</code>")
-    await status.edit_text(result)
+    chunks, cur = [], ""
+    for line in result.split("\n"):
+        if len(cur) + len(line) + 1 > 3800:
+            chunks.append(cur)
+            cur = ""
+        cur += line + "\n"
+    chunks.append(cur)
+    await status.edit_text(chunks[0])
+    for extra in chunks[1:]:
+        await m.answer(extra)
+
+
+
+@router.message(Command("v3"))
+async def v3_cmd(m: Message):
+    import reports
+    await m.answer(await reports.v3_report())

@@ -55,3 +55,6 @@ REPORT_HOUR = int(os.getenv("REPORT_HOUR", "8"))
 
 # فرمت نماد فیوچرز توبیت (مثال: BTC-SWAP-USDT)
 TOOBIT_FUTURES_FMT = os.getenv("TOOBIT_FUTURES_FMT", "{coin}-SWAP-USDT")
+
+# v3: ترند لاین + روند تایم‌فریم بالاتر؛ فقط آزمایشی (ثبت و پیگیری، بدون ارسال به VIPها)
+V3_PAPER = os.getenv("V3_PAPER", "1") == "1"

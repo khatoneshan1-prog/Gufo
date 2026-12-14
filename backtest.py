@@ -213,16 +213,26 @@ def lab_row(trades: list[dict], split_t: int) -> dict:
     first = [x for x in counted if x["t"] < split_t]
     second = [x for x in counted if x["t"] >= split_t]
     n = len(counted)
-    return {"n": n, "win": round(100 * sum(1 for x in counted if x["hit"] >= 1) / n) if n else 0,
+    t = None
+    if n >= 5:
+        m = sum(x["r_net"] for x in counted) / n
+        var = sum((x["r_net"] - m) ** 2 for x in counted) / (n - 1)
+        t = m / ((var / n) ** 0.5) if var > 0 else None
+    return {"t": t, "n": n, "win": round(100 * sum(1 for x in counted if x["hit"] >= 1) / n) if n else 0,
             "net": sum(x["r_net"] for x in counted), "avg": avg(counted),
             "a1": avg(first), "a2": avg(second), "n1": len(first), "n2": len(second)}
 
 
 def lab_verdict(r: dict) -> str:
-    if r["n"] < 40:
-        return "❔"                                   # نمونه کم
-    if r["avg"] > 0.05 and (r["a1"] or 0) > 0 and (r["a2"] or 0) > 0:
+    """✅ فقط با شواهد قوی: چون ده‌ها روش سنجیده می‌شود، آستانه‌ی t بالاتر از معمول است."""
+    if r["n"] < 40 or r["avg"] is None:
+        return "❔"
+    both = (r["a1"] or 0) > 0 and (r["a2"] or 0) > 0
+    t = r.get("t") or 0
+    if r["avg"] > 0.05 and both and t >= 3:
         return "✅"
+    if r["avg"] > 0 and both and t >= 2:
+        return "🔶"
     if r["avg"] > 0:
         return "🟡"
     return "❌"
@@ -271,19 +281,22 @@ async def run_lab(days: int, tf: str, progress=None) -> str:
     rows.sort(key=lambda x: (x[1]["avg"] if x[1]["avg"] is not None else -9), reverse=True)
     real_days = min(len(data[c]) for c in usable) * tf_ms / 86_400_000
     out = [f"🧪 <b>آزمایشگاه استراتژی</b> · فیوچرز · {tf} · {len(usable)} ارز · {real_days:.0f} روز",
-           f"کارمزد {config.BT_FEE * 100:.2f}٪ هر طرف · میانگین = R خالص هر معامله\n"
-           "هر ردیف: تعداد · برد · میانگین · نیمه‌ی اول ← نیمه‌ی دوم زمان\n"]
+           f"{len(rows)} روش · کارمزد {config.BT_FEE * 100:.2f}٪ هر طرف",
+           "هر ردیف: تعداد · برد · میانگین R خالص · t · نیمه‌ی اول ← دوم\n"]
     for label, r in rows:
         if not r["n"]:
             out.append(f"❔ <b>{label}</b>: سیگنالی نداد")
             continue
         h1 = r_str(r["a1"]) if r["a1"] is not None else "-"
         h2 = r_str(r["a2"]) if r["a2"] is not None else "-"
-        out.append(f"{lab_verdict(r)} <b>{label}</b>\n   {r['n']} معامله · برد {r['win']}٪ · "
-                   f"میانگین {r_str(r['avg'])} · خالص {r_str(r['net'])}\n   نیمه‌ها: {h1} ← {h2}")
+        t = f"{r['t']:+.1f}" if r.get("t") is not None else "-"
+        out.append(f"{lab_verdict(r)} <b>{label}</b>\n    {r['n']} · {r['win']}٪ · {r_str(r['avg'])} · "
+                   f"t={ltr(t)} · {h1} ← {h2}")
+    good = [lb for lb, r in rows if lab_verdict(r) in ("✅", "🔶")]
     out += ["",
-            "✅ = میانگین مثبت در کل و در هر دو نیمه (و ≥۴۰ معامله)  ·  🟡 فقط کل مثبت  ·  ❌ منفی  ·  ❔ نمونه کم",
-            "⚠️ چندین روش را روی یک داده سنجیدیم؛ بهترین‌شان ممکنه فقط شانسی خوب باشه. "
-            "«تصادفی» را مبنا بگیر: روشی که از اون بهتر نباشه لبه نداره. هیچ روشی را قبل از چند هفته "
-            "نتیجه‌ی زنده (حالت آزمایشی) نفروش."]
+            "✅ قوی (میانگین مثبت، هر دو نیمه مثبت، t ≥ 3، ≥۴۰ معامله) · 🔶 امیدوارکننده (t ≥ 2) · "
+            "🟡 فقط کل مثبت · ❌ منفی · ❔ نمونه کم",
+            f"🧮 چون {len(rows)} روش را روی یک داده سنجیدیم، چند تا شانسی مثبت می‌شن؛ t بالای ۳ لازمه. "
+            "«تصادفی» مبنای مقایسه است.",
+            ("🎯 کاندیدها: " + "، ".join(good)) if good else "🎯 هیچ روشی شواهد قوی نداشت."]
     return rtl("\n".join(out))
