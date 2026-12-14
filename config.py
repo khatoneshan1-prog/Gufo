@@ -39,6 +39,16 @@ SCAN_TIMEFRAME = os.getenv("SCAN_TIMEFRAME", "1h")      # تایم‌فریم ا
 SCAN_INTERVAL_MIN = int(os.getenv("SCAN_INTERVAL_MIN", "15"))
 MIN_SCORE = int(os.getenv("MIN_SCORE", "70"))            # حداقل امتیاز برای ارسال خودکار سیگنال
 
+# نسخه‌ی استراتژی؛ آمار عمومی فقط سیگنال‌های نسخه‌ی فعلی را نشان می‌دهد (قدیمی‌ها در دیتابیس می‌مانند)
+STRATEGY_VER = 2
+# ۱ = اسکنر فقط ثبت و پیگیری می‌کند و به VIPها نمی‌فرستد (حالت آزمایشی)
+SCANNER_PAPER = os.getenv("SCANNER_PAPER", "0") == "1"
+COOLDOWN_H = int(os.getenv("COOLDOWN_H", "12"))          # توقف روی یک ارز بعد از خوردن استاپ
+MAX_SAME_DIR = int(os.getenv("MAX_SAME_DIR", "3"))       # سقف سیگنال باز هم‌جهت (کنترل همبستگی)
+BREAKER_N = int(os.getenv("BREAKER_N", "6"))             # قطع‌کن: روی N سیگنال بسته‌ی اخیر
+BREAKER_R = float(os.getenv("BREAKER_R", "-3"))          # اگر مجموع R کمتر/مساوی این شد، ارسال به VIP قطع می‌شود
+BT_FEE = float(os.getenv("BT_FEE", "0.0006"))            # کارمزد فرضی هر طرف در بک‌تست
+
 # ساعت (به وقت تهران) بکاپ شبانه و گزارش روزانه برای ادمین‌ها
 BACKUP_HOUR = int(os.getenv("BACKUP_HOUR", "2"))
 REPORT_HOUR = int(os.getenv("REPORT_HOUR", "8"))

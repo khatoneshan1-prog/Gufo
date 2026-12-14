@@ -3,6 +3,7 @@
 خروجی همه توابع یکسان است: لیست کندل‌ها، از قدیمی به جدید:
     [{"t": ms, "o": float, "h": float, "l": float, "c": float, "v": float}, ...]
 """
+import asyncio
 import time
 from datetime import datetime, timezone
 
@@ -70,6 +71,34 @@ async def toobit_klines(coin: str, market: str, interval: str, limit: int = 300)
     candles.sort(key=lambda x: x["t"])
     _cache[key] = (time.time(), candles)
     return candles
+
+
+async def toobit_history(coin: str, mtype: str, interval: str, total: int) -> list[dict]:
+    """تاریخچه‌ی طولانی با صفحه‌بندی از جدید به قدیم (هر صفحه حداکثر ۱۰۰۰ کندل). برای بک‌تست."""
+    symbol = toobit_symbol(coin, mtype)
+    out: list[dict] = []
+    end = None
+    while len(out) < total:
+        params = {"symbol": symbol, "interval": interval, "limit": 1000}
+        if end:
+            params["endTime"] = end
+        data = await _get(f"{TOOBIT}/quote/v1/klines", params)
+        if not isinstance(data, list) or not data:
+            break
+        chunk = sorted(
+            ({"t": int(k[0]), "o": float(k[1]), "h": float(k[2]),
+              "l": float(k[3]), "c": float(k[4]), "v": float(k[5])} for k in data),
+            key=lambda x: x["t"])
+        if out and chunk[0]["t"] >= out[0]["t"]:
+            break                       # API به endTime توجه نکرد؛ از حلقه‌ی بی‌نهایت جلوگیری
+        out = chunk + out
+        end = chunk[0]["t"] - 1
+        await asyncio.sleep(0.3)
+    seen, uniq = set(), []
+    for c in out:
+        if c["t"] not in seen:
+            seen.add(c["t"]); uniq.append(c)
+    return uniq[-total:]
 
 
 async def toobit_price(coin: str, market: str) -> float:

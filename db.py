@@ -41,6 +41,11 @@ CREATE TABLE IF NOT EXISTS gufo_signals (
 );
 -- true: سیگنال اسکنر که برای همه VIPها ارسال شده | false: از تحلیل دستی کاربر ساخته شده
 ALTER TABLE gufo_signals ADD COLUMN IF NOT EXISTS broadcast BOOLEAN DEFAULT TRUE;
+-- src: منشأ سیگنال (scan = اسکنر، manual = تحلیل دستی) · ver: نسخه‌ی استراتژی · exit_price: قیمت بسته شدن
+ALTER TABLE gufo_signals ADD COLUMN IF NOT EXISTS src TEXT;
+ALTER TABLE gufo_signals ADD COLUMN IF NOT EXISTS ver INT DEFAULT 1;
+ALTER TABLE gufo_signals ADD COLUMN IF NOT EXISTS exit_price DOUBLE PRECISION;
+UPDATE gufo_signals SET src = CASE WHEN broadcast THEN 'scan' ELSE 'manual' END WHERE src IS NULL;
 -- هر کاربر کدام سیگنال را در تحلیل دستی دیده (برای خبر دادن نتیجه)
 CREATE TABLE IF NOT EXISTS gufo_views (
     user_id   BIGINT,
@@ -166,14 +171,14 @@ async def find_open(market, symbol, tf, side):
            ORDER BY created DESC LIMIT 1""", market, symbol, tf, side)
 
 
-async def add_signal(market, symbol, tf, sig, broadcast=True) -> int:
+async def add_signal(market, symbol, tf, sig, broadcast=True, src="scan") -> int:
     tp = sig["tps"]
     return await pool.fetchval(
         """INSERT INTO gufo_signals(market, symbol, tf, side, entry, sl, tp1, tp2, tp3,
-                                    score, leverage, broadcast)
-           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id""",
+                                    score, leverage, broadcast, src, ver)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id""",
         market, symbol, tf, sig["side"], sig["entry"], sig["sl"], tp[0], tp[1], tp[2],
-        sig["score"], sig.get("leverage"), broadcast)
+        sig["score"], sig.get("leverage"), broadcast, src, config.STRATEGY_VER)
 
 
 async def promote(sid):
@@ -184,11 +189,11 @@ async def open_signals():
     return await pool.fetch("SELECT * FROM gufo_signals WHERE status='open' ORDER BY created DESC")
 
 
-async def update_signal(sid, hit_tp, status=None):
+async def update_signal(sid, hit_tp, status=None, exit_price=None):
     if status:
         await pool.execute(
-            "UPDATE gufo_signals SET hit_tp=$2, status=$3, closed=now() WHERE id=$1",
-            sid, hit_tp, status)
+            "UPDATE gufo_signals SET hit_tp=$2, status=$3, closed=now(), exit_price=$4 WHERE id=$1",
+            sid, hit_tp, status, exit_price)
     else:
         await pool.execute("UPDATE gufo_signals SET hit_tp=$2 WHERE id=$1", sid, hit_tp)
 
@@ -207,25 +212,52 @@ async def viewers(sid) -> list[int]:
 
 
 # ---------- results ----------
-async def closed_rows(days: int = 30):
+async def closed_rows(days: int = 30, ver: int | None = None, src: str | None = None):
+    """سیگنال‌های بسته‌شده (منقضی‌ِ بدون تارگت حساب نمی‌شود). ver/src اختیاری برای فیلتر."""
     return await pool.fetch(
-        """SELECT id, market, symbol, side, status, hit_tp, created, closed
+        """SELECT id, market, symbol, tf, side, status, hit_tp, entry, exit_price, src, ver,
+                  created, closed
            FROM gufo_signals
            WHERE status <> 'open' AND NOT (status = 'expired' AND hit_tp = 0)
              AND closed > now() - make_interval(days => $1)
-           ORDER BY closed DESC""", days)
+             AND ($2::int IS NULL OR ver = $2)
+             AND ($3::text IS NULL OR src = $3)
+           ORDER BY closed DESC""", days, ver, src)
 
 
 async def stats(days: int = 30) -> dict:
-    """خلاصه‌ی نتایج به تفکیک بازار: {market: {total, win, loss, tp3, r}}"""
-    return group(await closed_rows(days), lambda r: r["market"])
+    """خلاصه‌ی نتایج نسخه‌ی فعلی به تفکیک بازار: {market: {total, win, loss, tp3, r}}"""
+    return group(await closed_rows(days, ver=config.STRATEGY_VER), lambda r: r["market"])
 
 
 async def recent_closed(limit: int = 10):
     return await pool.fetch(
-        """SELECT id, market, symbol, side, status, hit_tp, closed FROM gufo_signals
-           WHERE status <> 'open' AND NOT (status = 'expired' AND hit_tp = 0)
-           ORDER BY closed DESC LIMIT $1""", limit)
+        """SELECT id, market, symbol, side, status, hit_tp, entry, exit_price, closed
+           FROM gufo_signals
+           WHERE status <> 'open' AND NOT (status = 'expired' AND hit_tp = 0) AND ver = $2
+           ORDER BY closed DESC LIMIT $1""", limit, config.STRATEGY_VER)
+
+
+async def last_closed_for(market, symbol, n: int = 2):
+    """آخرین سیگنال‌های بسته‌شده‌ی اسکنر روی یک ارز (برای توقف بعد از استاپ)."""
+    return await pool.fetch(
+        """SELECT status, hit_tp, closed FROM gufo_signals
+           WHERE market=$1 AND symbol=$2 AND src='scan' AND status IN ('sl','be','tp3')
+           ORDER BY closed DESC LIMIT $3""", market, symbol, n)
+
+
+async def open_dir_count(side: str) -> int:
+    return await pool.fetchval(
+        "SELECT count(*) FROM gufo_signals WHERE status='open' AND src='scan' AND side=$1", side)
+
+
+async def scan_recent_closed(n: int):
+    """n سیگنال بسته‌ی اخیر اسکنر (نسخه‌ی فعلی) برای قطع‌کن."""
+    return await pool.fetch(
+        """SELECT status, hit_tp FROM gufo_signals
+           WHERE src='scan' AND ver=$2 AND status <> 'open'
+             AND NOT (status = 'expired' AND hit_tp = 0)
+           ORDER BY closed DESC LIMIT $1""", n, config.STRATEGY_VER)
 
 
 # ---------- admin ----------

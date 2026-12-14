@@ -9,10 +9,12 @@ import db
 import keyboards as K
 import scanner
 import texts
+import reports
 from data import market
-from strategy.results import group, merge, realized_r, result_label, winrate
+from data.context import get_context
+from strategy.results import group, merge, realized_r, result_label
 from strategy.signals import (MARKET_FA, SIDE_FA, age_text, analyze, fmt, format_analysis,
-                              sig_from_row, sym_name)
+                              sig_from_row, stat_line, sum_line, sym_name)
 
 router = Router()
 
@@ -23,17 +25,6 @@ async def edit(cb: CallbackQuery, text: str, markup=None):
     except TelegramBadRequest as e:
         if "not modified" not in str(e):
             await cb.message.answer(text, reply_markup=markup)
-
-
-def _sum_line(s: dict) -> str:
-    return f"{s['total']} سیگنال · برد {winrate(s)}٪ · {s['r']:+.1f}R"
-
-
-def stat_line(stats: dict, mk: str) -> str:
-    s = stats.get(mk)
-    if not s or not s["total"]:
-        return f"📊 آمار {MARKET_FA[mk]}: هنوز سیگنال بسته‌شده‌ای نداریم"
-    return f"📊 نتیجه ۳۰ روزه {MARKET_FA[mk]}: {_sum_line(s)}"
 
 
 @router.message(CommandStart())
@@ -69,8 +60,8 @@ async def owl(cb: CallbackQuery):
         text += "\n\n" + texts.OWL_LOCK
         total = merge((await db.stats(30)).values())
         if total["total"]:
-            text += f"\n\n📊 ۳۰ روز اخیر: {_sum_line(total)}"
-    await edit(cb, text, K.owl_menu(vip))
+            text += f"\n\n📊 ۳۰ روز اخیر: {sum_line(total)}"
+    await edit(cb, text, K.owl_menu(vip, cb.from_user.id in config.ADMIN_IDS))
     await cb.answer()
 
 
@@ -96,7 +87,7 @@ async def active(cb: CallbackQuery):
 
 @router.callback_query(F.data == "stats")
 async def stats(cb: CallbackQuery):
-    rows = await db.closed_rows(30)
+    rows = await db.closed_rows(30, ver=config.STRATEGY_VER)
     if not rows:
         await edit(cb, "📊 هنوز سیگنال بسته‌شده‌ای نداریم. نتایج به‌محض بسته شدن سیگنال‌ها "
                        "اینجا میاد، چه برد چه باخت.", K.back_owl())
@@ -106,12 +97,12 @@ async def stats(cb: CallbackQuery):
     lines = ["📊 <b>نتایج ۳۰ روز اخیر</b>", "همه‌ی سیگنال‌ها، برد و باخت.\n"]
     for mk in ("spot", "futures", "forex"):
         if mk in by_m:
-            lines.append(f"<b>{MARKET_FA[mk]}</b>: {_sum_line(by_m[mk])}")
-    lines.append(f"<b>جمع</b>: {_sum_line(merge(by_m.values()))}")
+            lines.append(f"<b>{MARKET_FA[mk]}</b>: {sum_line(by_m[mk])}")
+    lines.append(f"<b>جمع</b>: {sum_line(merge(by_m.values()))}")
     top = sorted(by_s.items(), key=lambda kv: (-kv[1]["total"], -kv[1]["r"]))[:8]
     lines.append("\n<b>ارزها:</b>")
     for (mk, sym), s in top:
-        lines.append(f"{sym_name(mk, sym)} ({MARKET_FA[mk]}): {_sum_line(s)}")
+        lines.append(f"{sym_name(mk, sym)} ({MARKET_FA[mk]}): {sum_line(s)}")
     lines.append("\nℹ️ برد = حداقل تارگت ۱ · R: ریسک هر سیگنال = ۱R")
     await edit(cb, "\n".join(lines), K.back_owl())
     await cb.answer()
@@ -123,13 +114,25 @@ async def hist(cb: CallbackQuery):
     if not rows:
         await edit(cb, "🕘 هنوز سیگنال بسته‌شده‌ای نداریم.", K.back_owl())
         return await cb.answer()
+    admin = cb.from_user.id in config.ADMIN_IDS
     lines = ["🕘 <b>۱۰ سیگنال اخیر</b>\n"]
     for r in rows:
         icon, label = result_label(r["status"], r["hit_tp"])
-        lines.append(f"{icon} #{r['id']} {sym_name(r['market'], r['symbol'])} · "
-                     f"{'LONG' if r['side'] == 'LONG' else 'SHORT'} · {label} · "
-                     f"{realized_r(r['status'], r['hit_tp']):+.1f}R")
+        line = (f"{icon} #{r['id']} {sym_name(r['market'], r['symbol'])} · "
+                f"{'LONG' if r['side'] == 'LONG' else 'SHORT'} · {label} · "
+                f"{realized_r(r['status'], r['hit_tp']):+.1f}R")
+        if admin and r["exit_price"]:
+            line += f"\n   {fmt(r['entry'])} ← {fmt(r['exit_price'])}"
+        lines.append(line)
     await edit(cb, "\n".join(lines), K.back_owl())
+    await cb.answer()
+
+
+@router.callback_query(F.data == "admstats")
+async def admstats(cb: CallbackQuery):
+    if cb.from_user.id not in config.ADMIN_IDS:
+        return await cb.answer("فقط ادمین", show_alert=True)
+    await edit(cb, await reports.admin_breakdown(), K.back_owl())
     await cb.answer()
 
 
@@ -187,7 +190,8 @@ async def do_analysis(cb: CallbackQuery):
     await cb.answer("⏳ در حال تحلیل...")
     try:
         candles = await market.klines(mk, sym, tf, 300)
-        an = analyze(candles, mk, sym, tf, config.MIN_SCORE)
+        ctx = await get_context(mk, sym, tf)
+        an = analyze(candles, mk, sym, tf, config.MIN_SCORE, htf=ctx["htf"], regime=ctx["regime"])
     except Exception as e:  # noqa: BLE001
         await edit(cb, f"❌ گرفتن داده ناموفق بود، کمی بعد دوباره امتحان کنید.\n"
                        f"<code>{e}</code>", K.timeframes(mk, sym))
@@ -205,7 +209,7 @@ async def do_analysis(cb: CallbackQuery):
             an.signal = sig_from_row(row)
             age = age_text(row["created"])
         else:
-            sid = await db.add_signal(mk, sym, tf, an.signal, broadcast=False)
+            sid = await db.add_signal(mk, sym, tf, an.signal, broadcast=False, src="manual")
         await db.add_view(uid, sid)           # برای خبر دادن نتیجه‌ی بعدی
 
     text = format_analysis(an, locked=not vip,

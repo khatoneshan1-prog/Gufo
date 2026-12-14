@@ -20,7 +20,7 @@ def main_menu(vip: bool):
     ])
 
 
-def owl_menu(vip: bool):
+def owl_menu(vip: bool, admin: bool = False):
     if vip:
         rows = [
             [B(text="🔔 سیگنال‌های باز", callback_data="active"),
@@ -35,6 +35,8 @@ def owl_menu(vip: bool):
              B(text="🕘 تاریخچه", callback_data="hist")],
             [B(text="📚 روش تحلیل", callback_data="method")],
         ]
+    if admin:
+        rows.append([B(text="👑 آمار دستی و اسکنر (ادمین)", callback_data="admstats")])
     rows.append([B(text="🔙 منوی اصلی", callback_data="home")])
     return kb(rows)
 

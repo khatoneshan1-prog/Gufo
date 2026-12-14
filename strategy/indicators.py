@@ -77,3 +77,35 @@ def swing_levels(candles: list[dict], lookback: int = 50, width: int = 3):
     res = min((h for h in highs if h > price), default=None)
     sup = max((l for l in lows if l < price), default=None)
     return sup, res
+
+
+def adx_last(candles: list[dict], period: int = 14) -> float | None:
+    """آخرین مقدار ADX (قدرت روند؛ زیر ~۲۰ یعنی بازار رنج)."""
+    n = len(candles)
+    if n < period * 2 + 2:
+        return None
+    tr, pdm, ndm = [], [], []
+    for i in range(1, n):
+        h, l, pc = candles[i]["h"], candles[i]["l"], candles[i - 1]["c"]
+        up, dn = h - candles[i - 1]["h"], candles[i - 1]["l"] - l
+        pdm.append(up if up > dn and up > 0 else 0.0)
+        ndm.append(dn if dn > up and dn > 0 else 0.0)
+        tr.append(max(h - l, abs(h - pc), abs(l - pc)))
+    s_tr, s_p, s_m = sum(tr[:period]), sum(pdm[:period]), sum(ndm[:period])
+
+    def dx() -> float:
+        if s_tr == 0:
+            return 0.0
+        pdi, mdi = 100 * s_p / s_tr, 100 * s_m / s_tr
+        return 100 * abs(pdi - mdi) / (pdi + mdi) if pdi + mdi else 0.0
+
+    dxs = [dx()]
+    for i in range(period, len(tr)):
+        s_tr = s_tr - s_tr / period + tr[i]
+        s_p = s_p - s_p / period + pdm[i]
+        s_m = s_m - s_m / period + ndm[i]
+        dxs.append(dx())
+    adx = sum(dxs[:period]) / period
+    for d in dxs[period:]:
+        adx = (adx * (period - 1) + d) / period
+    return adx

@@ -19,7 +19,9 @@ ADMIN_HELP = (
     "/broadcast_vip — همان، فقط برای VIPها\n"
     "/scan — اسکن دستی بازار\n"
     "/backup — بکاپ همین الان\n"
-    "/report — گزارش ۲۴ ساعت اخیر"
+    "/report — گزارش ۲۴ ساعت اخیر\n"
+    "/manual — عملکرد تحلیل‌های دستی در برابر اسکنر\n"
+    "/backtest [روز] [تایم‌فریم] — بک‌تست روی دیتای واقعی توبیت (پیش‌فرض: 90 1h)"
 )
 
 
@@ -124,3 +126,33 @@ async def backup_now(m: Message, bot: Bot):
 async def report_now(m: Message, bot: Bot):
     import backup
     await backup.send_report(bot)
+
+
+@router.message(Command("manual"))
+async def manual_stats(m: Message):
+    import reports
+    await m.answer(await reports.admin_breakdown())
+
+
+@router.message(Command("backtest"))
+async def backtest_cmd(m: Message, command: CommandObject):
+    import backtest
+    days, tf = 90, "1h"
+    for part in (command.args or "").split():
+        if part.isdigit():
+            days = int(part)
+        elif part in backtest.TF_MS and part != "1d":
+            tf = part
+    days = max(14, min(days, 365 if tf != "15m" else 30))
+    status = await m.answer(f"⏳ بک‌تست {days} روزه روی {tf} شروع شد؛ چند دقیقه طول می‌کشه...")
+
+    async def progress(text: str):
+        try:
+            await status.edit_text(f"⏳ {text}")
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        result = await backtest.run(days, tf, progress)
+    except Exception as e:  # noqa: BLE001
+        return await status.edit_text(f"❌ بک‌تست ناموفق: <code>{e}</code>")
+    await status.edit_text(result)
