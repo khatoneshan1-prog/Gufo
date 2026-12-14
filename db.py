@@ -53,9 +53,19 @@ CREATE TABLE IF NOT EXISTS gufo_views (
     created   TIMESTAMPTZ DEFAULT now(),
     PRIMARY KEY (user_id, signal_id)
 );
+-- هشدار قیمت کاربران
+CREATE TABLE IF NOT EXISTS gufo_alerts (
+    id        SERIAL PRIMARY KEY,
+    user_id   BIGINT,
+    symbol    TEXT,
+    target    DOUBLE PRECISION,
+    direction TEXT,                    -- above / below
+    created   TIMESTAMPTZ DEFAULT now(),
+    fired     TIMESTAMPTZ
+);
 """
 
-BACKUP_TABLES = ["gufo_users", "gufo_payments", "gufo_signals", "gufo_views"]
+BACKUP_TABLES = ["gufo_users", "gufo_payments", "gufo_signals", "gufo_views", "gufo_alerts"]
 
 
 async def init():
@@ -310,3 +320,28 @@ async def fetch_table(name: str):
         cols = [a.name for a in stmt.get_attributes()]
         rows = await stmt.fetch()
     return cols, [list(r.values()) for r in rows]
+
+
+# ---------- هشدار قیمت ----------
+async def add_alert(uid, symbol, target, direction) -> int:
+    return await pool.fetchval(
+        "INSERT INTO gufo_alerts(user_id, symbol, target, direction) VALUES($1,$2,$3,$4) RETURNING id",
+        uid, symbol, target, direction)
+
+
+async def user_alerts(uid):
+    return await pool.fetch(
+        "SELECT * FROM gufo_alerts WHERE user_id=$1 AND fired IS NULL ORDER BY id", uid)
+
+
+async def delete_alert(uid, aid) -> bool:
+    return (await pool.execute(
+        "DELETE FROM gufo_alerts WHERE id=$1 AND user_id=$2 AND fired IS NULL", aid, uid)).endswith("1")
+
+
+async def active_alerts():
+    return await pool.fetch("SELECT * FROM gufo_alerts WHERE fired IS NULL")
+
+
+async def fire_alert(aid):
+    await pool.execute("UPDATE gufo_alerts SET fired=now() WHERE id=$1", aid)

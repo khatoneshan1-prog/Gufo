@@ -58,3 +58,5 @@ TOOBIT_FUTURES_FMT = os.getenv("TOOBIT_FUTURES_FMT", "{coin}-SWAP-USDT")
 
 # v3: ترند لاین + روند تایم‌فریم بالاتر؛ فقط آزمایشی (ثبت و پیگیری، بدون ارسال به VIPها)
 V3_PAPER = os.getenv("V3_PAPER", "1") == "1"
+ALERTS_FREE = int(os.getenv("ALERTS_FREE", "2"))
+ALERTS_VIP = int(os.getenv("ALERTS_VIP", "25"))

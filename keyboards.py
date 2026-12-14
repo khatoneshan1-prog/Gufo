@@ -14,7 +14,8 @@ def main_menu(vip: bool):
         [B(text="💎🦉 شکار جغد", callback_data="owl")],
         [B(text="🪙 اسپات", callback_data="m:spot"),
          B(text="⚡ فیوچرز", callback_data="m:futures")],
-        [B(text="💱 فارکس و طلا", callback_data="m:forex")],
+        [B(text="💱 فارکس و طلا", callback_data="m:forex"),
+         B(text="🧰 ابزارها", callback_data="tools")],
         [B(text="💎 تمدید VIP" if vip else "💎 خرید VIP", callback_data="vip"),
          B(text="👤 حساب و راهنما", callback_data="me")],
     ])
@@ -106,3 +107,22 @@ def free_event(buy: bool):
     if buy:
         return kb([[B(text="💎 خرید VIP", callback_data="vip")]])
     return kb([[B(text="📊 آمار و نتایج", callback_data="stats")]])
+
+
+def tools_menu():
+    return kb([[B(text="🔔 هشدار قیمت", callback_data="alerts")],
+               [B(text="🧮 ماشین‌حساب ریسک و حجم", callback_data="risk")],
+               [B(text="🔙 منوی اصلی", callback_data="home")]])
+
+
+def back_tools(again: str | None = None, label: str = "🔁 دوباره"):
+    row = [B(text=label, callback_data=again)] if again else []
+    return kb([row, [B(text="🧰 ابزارها", callback_data="tools"), B(text="🏠 منو", callback_data="home")]]
+              if row else [[B(text="🧰 ابزارها", callback_data="tools"), B(text="🏠 منو", callback_data="home")]])
+
+
+def alerts_menu(alerts):
+    rows = [[B(text=f"🗑 {a['symbol']} {'≥' if a['direction'] == 'above' else '≤'} {a['target']:g}",
+               callback_data=f"adel:{a['id']}")] for a in alerts]
+    rows.append([B(text="🧰 ابزارها", callback_data="tools"), B(text="🏠 منو", callback_data="home")])
+    return kb(rows)
