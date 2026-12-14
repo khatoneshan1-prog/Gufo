@@ -24,8 +24,9 @@ import keyboards as K
 from data import market
 from data.context import get_context
 from strategy.results import realized_r
-from strategy.signals import (MARKET_FA, SIDE_FA, analyze, fmt, format_signal_block,
+from strategy.signals import (DISCLAIMER, MARKET_FA, analyze, event_text, format_signal_block,
                               sig_from_row, stat_line, sym_name)
+from ui import head, page
 
 log = logging.getLogger("scanner")
 SIGNAL_TTL = timedelta(days=7)        # سیگنال بعد از ۷ روز بدون نتیجه منقضی می‌شود
@@ -66,7 +67,7 @@ async def _event(bot: Bot, s, vip_text: str, free_text: str, buy: bool):
     if not viewers:
         return
     vips = set(await db.vip_user_ids())
-    free_text = free_text + "\n" + stat_line(await db.stats(30), s["market"])
+    free_text = free_text + "\n\n" + stat_line(await db.stats(30), s["market"])
     for uid in viewers:
         if uid in vips:
             await _send(bot, uid, vip_text)
@@ -99,10 +100,10 @@ async def _update_mode(bot: Bot) -> bool:
         first = STATE["paper"] is None
         STATE["paper"], STATE["paper_reason"] = paper, why
         if paper:
-            await _notify_admins(bot, f"⏸ <b>ارسال خودکار به VIPها متوقف شد</b>\n{why}\n"
-                                      "سیگنال‌ها فقط ثبت و پیگیری می‌شن تا نتایج بهتر بشه.")
+            await _notify_admins(bot, page(head("⏸", "ارسال خودکار به VIPها متوقف شد", why),
+                                               "سیگنال‌ها فقط ثبت و پیگیری می‌شن تا نتایج بهتر بشه."))
         elif not first:
-            await _notify_admins(bot, "▶️ ارسال خودکار سیگنال به VIPها دوباره فعال شد.")
+            await _notify_admins(bot, page(head("▶️", "ارسال خودکار دوباره فعال شد")))
     return paper
 
 
@@ -150,9 +151,8 @@ async def scan_once(bot: Bot, include_forex: bool) -> int:
             new += 1
             if paper:
                 continue
-            text = (f"🆕 <b>شکار جغد</b> 🦉 · {sym_name(mk, sym)} · {MARKET_FA[mk]} · {tf}\n\n"
-                    + format_signal_block(sig, mk, sid) + "\n\n" + stat_line(stats, mk)
-                    + "\n<i>⚠️ توصیه مالی نیست؛ مدیریت سرمایه با خودتان.</i>")
+            text = page(head("🦉💎", "شکار جغد", f"{sym_name(mk, sym)} · {MARKET_FA[mk]} · {tf}"),
+                        format_signal_block(sig, mk, sid), stat_line(stats, mk), DISCLAIMER)
             await _send_vips(bot, text)
         except Exception as e:  # noqa: BLE001
             log.warning("scan %s %s: %s", mk, sym, e)
@@ -176,26 +176,20 @@ async def track_once(bot: Bot, include_forex: bool):
         hit = s["hit_tp"]
         # بعد از تارگت ۱ استاپ روی نقطه ورود است
         stop = s["entry"] if hit >= 1 else s["sl"]
-        tag = f"#{s['id']} {sym_name(mk, s['symbol'])}"
-        side = SIDE_FA[s["side"]].split(" ")[1]      # LONG / SHORT
-        seen = f"سیگنال {tag} {side} که دیدی"
+        def ev(kind, **kw):
+            return event_text(kind, s, kw.get("r", 0.0), p, kw.get("n", 0), target=kw.get("target"))
+
+        def evf(kind, **kw):
+            return event_text(kind, s, kw.get("r", 0.0), p, kw.get("n", 0), free=True,
+                              target=kw.get("target"))
 
         stopped = p <= stop if long_ else p >= stop
         if stopped:
             status = "be" if hit >= 1 else "sl"
             await db.update_signal(s["id"], hit, status, exit_price=p)
             r = realized_r(status, hit)
-            if status == "be":
-                await _event(bot, s,
-                             f"⚪️ {tag}: بعد از تارگت {hit} ریسک‌فری بسته شد · {r:+.1f}R",
-                             f"⚪️ {seen}، بعد از تارگت {hit} ریسک‌فری بسته شد ({r:+.1f}R).",
-                             buy=False)
-            else:
-                await _event(bot, s,
-                             f"🛑 {tag}: حد ضرر خورد ({fmt(stop)}) · {r:+.1f}R",
-                             f"🛑 {seen}، به حد ضرر خورد ({r:+.1f}R).\n"
-                             "همه‌ی نتایج، برد و باخت، شفاف اعلام می‌شه.",
-                             buy=False)
+            kind = "be" if status == "be" else "sl"
+            await _event(bot, s, ev(kind, r=r, n=hit), evf(kind, r=r, n=hit), buy=False)
             continue
 
         new_hit = hit
@@ -205,19 +199,12 @@ async def track_once(bot: Bot, include_forex: bool):
             if new_hit == 3:
                 await db.update_signal(s["id"], 3, "tp3", exit_price=p)
                 r = realized_r("tp3", 3)
-                await _event(bot, s,
-                             f"🏆 {tag}: هر ۳ تارگت خورد! سیگنال بسته شد · {r:+.1f}R",
-                             f"🏆 {seen}، هر ۳ تارگت رو زد ({r:+.1f}R)!\n"
-                             "🔒 ورود و تارگت‌ها برات قفل بود؛ با VIP از اول همراهش باش.",
-                             buy=True)
+                await _event(bot, s, ev("tp3", r=r), evf("tp3", r=r), buy=True)
             else:
                 await db.update_signal(s["id"], new_hit)
-                await _event(bot, s,
-                             f"✅ {tag}: تارگت {new_hit} خورد ({fmt(tps[new_hit - 1])}). "
-                             "استاپ را روی ورود بگذارید.",
-                             f"✅ {seen}، تارگت {new_hit} رو زد!\n"
-                             "🔒 ورود و استاپ برات قفل بود؛ با VIP از اول همراهش باش.",
-                             buy=True)
+                tg = tps[new_hit - 1]
+                await _event(bot, s, ev("tp", n=new_hit, target=tg),
+                             evf("tp", n=new_hit, target=tg), buy=True)
             continue
 
         if db.now() - s["created"] > SIGNAL_TTL:

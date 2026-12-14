@@ -13,8 +13,9 @@ import reports
 from data import market
 from data.context import get_context
 from strategy.results import group, merge, realized_r, result_label
-from strategy.signals import (MARKET_FA, SIDE_FA, age_text, analyze, fmt, format_analysis,
+from strategy.signals import (MARKET_FA, SIDE_SHORT, age_text, analyze, format_analysis,
                               sig_from_row, stat_line, sum_line, sym_name)
+from ui import card, head, ltr, page, price, r_str
 
 router = Router()
 
@@ -60,7 +61,7 @@ async def owl(cb: CallbackQuery):
         text += "\n\n" + texts.OWL_LOCK
         total = merge((await db.stats(30)).values())
         if total["total"]:
-            text += f"\n\n📊 ۳۰ روز اخیر: {sum_line(total)}"
+            text += "\n\n" + page("📊 <b>نتیجه ۳۰ روز اخیر</b>\n" + sum_line(total))
     await edit(cb, text, K.owl_menu(vip, cb.from_user.id in config.ADMIN_IDS))
     await cb.answer()
 
@@ -72,16 +73,17 @@ async def active(cb: CallbackQuery):
         return await cb.answer()
     rows = await db.open_signals()
     if not rows:
-        await edit(cb, "🔔 الان سیگنال بازی نداریم. جغد داره می‌پاد 🦉", K.back_owl())
+        await edit(cb, page(head("🔔", "سیگنال باز نداریم"), "جغد داره می‌پاد 🦉"), K.back_owl())
         return await cb.answer()
-    lines = [f"🔔 <b>سیگنال‌های باز ({len(rows)})</b>\n"]
-    for r in rows[:12]:
-        lines.append(
-            f"#{r['id']} {sym_name(r['market'], r['symbol'])} · {MARKET_FA[r['market']]} · "
-            f"{SIDE_FA[r['side']]} · {r['tf']} · {age_text(r['created'])}\n"
-            f"   ورود {fmt(r['entry'])} | استاپ {fmt(r['sl'])} | "
-            f"T {fmt(r['tp1'])} / {fmt(r['tp2'])} / {fmt(r['tp3'])} | خورده: {r['hit_tp']}")
-    await edit(cb, "\n".join(lines), K.back_owl())
+    blocks = [head("🔔", f"سیگنال‌های باز ({len(rows)})")]
+    for r in rows[:8]:
+        blocks.append(card([
+            f"<b>#{r['id']} {sym_name(r['market'], r['symbol'])}</b> · {SIDE_SHORT[r['side']]}",
+            f"{MARKET_FA[r['market']]} · {r['tf']} · {age_text(r['created'])}",
+            f"🎯 {price(r['entry'])}   🛑 {price(r['sl'])}",
+            f"✅ {price(r['tp1'])} · {price(r['tp2'])} · {price(r['tp3'])}",
+            f"📍 تارگت‌های خورده: {r['hit_tp']} از ۳"]))
+    await edit(cb, page(*blocks), K.back_owl())
     await cb.answer()
 
 
@@ -89,22 +91,21 @@ async def active(cb: CallbackQuery):
 async def stats(cb: CallbackQuery):
     rows = await db.closed_rows(30, ver=config.STRATEGY_VER)
     if not rows:
-        await edit(cb, "📊 هنوز سیگنال بسته‌شده‌ای نداریم. نتایج به‌محض بسته شدن سیگنال‌ها "
-                       "اینجا میاد، چه برد چه باخت.", K.back_owl())
+        await edit(cb, page(head("📊", "آمار و نتایج"),
+                            "هنوز سیگنال بسته‌شده‌ای نداریم. نتایج به‌محض بسته شدن اینجا میاد، چه برد چه باخت."),
+                   K.back_owl())
         return await cb.answer()
     by_m = group(rows, lambda r: r["market"])
     by_s = group(rows, lambda r: (r["market"], r["symbol"]))
-    lines = ["📊 <b>نتایج ۳۰ روز اخیر</b>", "همه‌ی سیگنال‌ها، برد و باخت.\n"]
-    for mk in ("spot", "futures", "forex"):
-        if mk in by_m:
-            lines.append(f"<b>{MARKET_FA[mk]}</b>: {sum_line(by_m[mk])}")
-    lines.append(f"<b>جمع</b>: {sum_line(merge(by_m.values()))}")
+    mk_rows = [f"<b>{MARKET_FA[mk]}</b>\n{sum_line(by_m[mk])}" for mk in ("spot", "futures", "forex")
+               if mk in by_m]
+    total = merge(by_m.values())
     top = sorted(by_s.items(), key=lambda kv: (-kv[1]["total"], -kv[1]["r"]))[:8]
-    lines.append("\n<b>ارزها:</b>")
-    for (mk, sym), s in top:
-        lines.append(f"{sym_name(mk, sym)} ({MARKET_FA[mk]}): {sum_line(s)}")
-    lines.append("\nℹ️ برد = حداقل تارگت ۱ · R: ریسک هر سیگنال = ۱R")
-    await edit(cb, "\n".join(lines), K.back_owl())
+    coins = [f"▫️ {sym_name(mk, sym)}: {sum_line(x)}" for (mk, sym), x in top]
+    await edit(cb, page(head("📊", "آمار و نتایج", "۳۰ روز اخیر · همه‌ی سیگنال‌ها، برد و باخت"),
+                        card(mk_rows + [f"🧮 <b>جمع کل</b>\n{sum_line(total)}"]),
+                        "<b>🪙 به تفکیک ارز</b>\n" + "\n".join(coins),
+                        "<i>ℹ️ برد = حداقل تارگت ۱ · R: ریسک هر سیگنال = ۱R</i>"), K.back_owl())
     await cb.answer()
 
 
@@ -112,19 +113,18 @@ async def stats(cb: CallbackQuery):
 async def hist(cb: CallbackQuery):
     rows = await db.recent_closed(10)
     if not rows:
-        await edit(cb, "🕘 هنوز سیگنال بسته‌شده‌ای نداریم.", K.back_owl())
+        await edit(cb, page(head("🕘", "تاریخچه"), "هنوز سیگنال بسته‌شده‌ای نداریم."), K.back_owl())
         return await cb.answer()
     admin = cb.from_user.id in config.ADMIN_IDS
-    lines = ["🕘 <b>۱۰ سیگنال اخیر</b>\n"]
+    items = []
     for r in rows:
         icon, label = result_label(r["status"], r["hit_tp"])
-        line = (f"{icon} #{r['id']} {sym_name(r['market'], r['symbol'])} · "
-                f"{'LONG' if r['side'] == 'LONG' else 'SHORT'} · {label} · "
-                f"{realized_r(r['status'], r['hit_tp']):+.1f}R")
+        line = (f"{icon} <b>#{r['id']} {sym_name(r['market'], r['symbol'])}</b> · "
+                f"{r['side']} · {label} · <b>{r_str(realized_r(r['status'], r['hit_tp']))}</b>")
         if admin and r["exit_price"]:
-            line += f"\n   {fmt(r['entry'])} ← {fmt(r['exit_price'])}"
-        lines.append(line)
-    await edit(cb, "\n".join(lines), K.back_owl())
+            line += f"\n    {price(r['entry'])} ← {price(r['exit_price'])}"
+        items.append(line)
+    await edit(cb, page(head("🕘", "۱۰ سیگنال اخیر"), "\n\n".join(items)), K.back_owl())
     await cb.answer()
 
 
@@ -153,8 +153,9 @@ async def me(cb: CallbackQuery):
         status = "👑 ادمین"
     else:
         status = f"👤 رایگان (تحلیل امروز: {await db.free_left(cb.from_user.id)})"
-    await edit(cb, f"👤 <b>حساب من</b>\nآیدی: <code>{cb.from_user.id}</code>\nوضعیت: {status}\n\n"
-                   + texts.ACCOUNT_HELP, K.account(vip))
+    await edit(cb, page(head("👤", "حساب من"),
+                        card([f"🆔 آیدی: <code>{cb.from_user.id}</code>", f"وضعیت: {status}"]),
+                        texts.ACCOUNT_HELP), K.account(vip))
     await cb.answer()
 
 
@@ -165,14 +166,14 @@ async def pick_market(cb: CallbackQuery):
     if mk == "forex" and not config.TWELVEDATA_KEY:
         await cb.answer(texts.FOREX_SOON, show_alert=True)
         return
-    await edit(cb, f"<b>{MARKET_FA[mk]}</b> — یک نماد انتخاب کنید:", K.symbols(mk))
+    await edit(cb, page(head("🪙", MARKET_FA[mk], "یک نماد انتخاب کن")), K.symbols(mk))
     await cb.answer()
 
 
 @router.callback_query(F.data.startswith("s:"))
 async def pick_symbol(cb: CallbackQuery):
     _, mk, sym = cb.data.split(":", 2)
-    await edit(cb, f"<b>{sym}</b> · {MARKET_FA[mk]}\nتایم‌فریم؟", K.timeframes(mk, sym))
+    await edit(cb, page(head("⏱", f"{sym} · {MARKET_FA[mk]}", "تایم‌فریم رو انتخاب کن")), K.timeframes(mk, sym))
     await cb.answer()
 
 
@@ -193,8 +194,8 @@ async def do_analysis(cb: CallbackQuery):
         ctx = await get_context(mk, sym, tf)
         an = analyze(candles, mk, sym, tf, config.MIN_SCORE, htf=ctx["htf"], regime=ctx["regime"])
     except Exception as e:  # noqa: BLE001
-        await edit(cb, f"❌ گرفتن داده ناموفق بود، کمی بعد دوباره امتحان کنید.\n"
-                       f"<code>{e}</code>", K.timeframes(mk, sym))
+        await edit(cb, page(head("❌", "گرفتن داده ناموفق بود", "کمی بعد دوباره امتحان کن"),
+                            f"<code>{e}</code>"), K.timeframes(mk, sym))
         return                                # سهمیه‌ی رایگان مصرف نمی‌شود
     if not vip:
         await db.use_free_quota(uid)
@@ -215,6 +216,6 @@ async def do_analysis(cb: CallbackQuery):
     text = format_analysis(an, locked=not vip,
                            stat_line=stat_line(await db.stats(30), mk), sid=sid, age=age)
     if not vip:
-        text += (f"\n🎟 تحلیل رایگان باقی‌مانده‌ی امروز: {left}" if left
-                 else "\n🎟 تحلیل رایگان امروز تموم شد · VIP = نامحدود")
+        text += "\n\n" + (f"🎟 تحلیل رایگان باقی‌مانده‌ی امروز: {ltr(str(left))}" if left
+                         else "🎟 تحلیل رایگان امروز تموم شد · VIP = نامحدود")
     await edit(cb, text, K.after_analysis(mk, sym, tf, upsell=bool(an.signal) and not vip))

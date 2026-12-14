@@ -6,6 +6,7 @@ from aiogram.types import CallbackQuery, LabeledPrice, Message, PreCheckoutQuery
 import config
 import db
 import keyboards as K
+from ui import card, head, ltr, page
 import texts
 
 router = Router()
@@ -49,8 +50,9 @@ async def paid(m: Message, bot: Bot):
     await db.upsert_user(m.from_user.id, m.from_user.username, m.from_user.full_name)
     await db.add_payment(m.from_user.id, key, sp.total_amount, sp.telegram_payment_charge_id)
     until = await db.add_vip(m.from_user.id, plan["days"])
-    await m.answer(f"🎉 پرداخت موفق!\n💎 VIP شما تا <b>{until:%Y-%m-%d}</b> فعال شد.\n"
-                   "💎🦉 از این به بعد سیگنال‌های شکار جغد خودکار برایتان ارسال می‌شود.",
+    await m.answer(page(head("🎉", "پرداخت موفق بود", "به باشگاه VIP خوش اومدی"),
+                        card([f"💎 VIP تا  <b>{ltr(f'{until:%Y-%m-%d}')}</b> فعاله"]),
+                        "💎🦉 از این به بعد سیگنال‌های شکار جغد خودکار میاد پیوی‌ت."),
                    reply_markup=K.main_menu(True))
     for admin in config.ADMIN_IDS:
         try:
@@ -65,15 +67,15 @@ async def paid(m: Message, bot: Bot):
 # تلگرام برای بات‌هایی که استارز می‌فروشند این دو دستور را لازم می‌داند
 @router.message(Command("paysupport"))
 async def paysupport(m: Message):
-    await m.answer("🛟 <b>پشتیبانی پرداخت</b>\n\nاگر در پرداخت یا فعال‌سازی VIP مشکلی داشتید، "
-                   "آیدی عددی خود (از بخش «حساب من») و زمان پرداخت را برای ادمین بفرستید.")
+    await m.answer(page(head("🛟", "پشتیبانی پرداخت"),
+                        "اگه توی پرداخت یا فعال‌سازی VIP مشکلی داشتی، آیدی عددی خودت (از بخش «حساب من») "
+                        "و زمان پرداخت رو برای ادمین بفرست."))
 
 
 @router.message(Command("terms"))
 async def terms(m: Message):
-    await m.answer(
-        "📜 <b>قوانین</b>\n\n"
-        "• تحلیل‌ها و سیگنال‌ها خودکار و صرفاً آموزشی‌اند و توصیه مالی نیستند.\n"
-        "• مسئولیت هر معامله و سود و زیان آن با خود کاربر است.\n"
-        "• اشتراک VIP پس از پرداخت بلافاصله فعال می‌شود.\n"
-        "• در صورت مشکل فنی از طرف ربات، استارز از طریق /paysupport بازگردانده می‌شود.")
+    await m.answer(page(head("📜", "قوانین"), card([
+        "• تحلیل‌ها و سیگنال‌ها خودکار و صرفاً آموزشی‌اند و توصیه مالی نیستند.",
+        "• مسئولیت هر معامله و سود و زیان آن با خود کاربر است.",
+        "• اشتراک VIP بعد از پرداخت بلافاصله فعال می‌شود.",
+        "• در صورت مشکل فنی از طرف ربات، استارز از طریق /paysupport بازگردانده می‌شود."])))

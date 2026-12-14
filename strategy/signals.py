@@ -224,18 +224,12 @@ def analyze(candles: list[dict], market: str, symbol: str, tf: str,
 
 
 # ---------------- قالب پیام ----------------
-def fmt(x: float) -> str:
-    if x >= 1000:
-        return f"{x:,.2f}"
-    if x >= 10:
-        return f"{x:.4f}".rstrip("0").rstrip(".")
-    if x >= 1:
-        return f"{x:.5f}".rstrip("0").rstrip(".")
-    return f"{x:.8f}".rstrip("0").rstrip(".")
-
+from ui import LRM, RLM, SEP, bar, card, fmt, head, ltr, page, price, r_str, rtl  # noqa: E402,F401
 
 MARKET_FA = {"spot": "اسپات", "futures": "فیوچرز", "forex": "فارکس"}
 SIDE_FA = {"LONG": "🟢 LONG (خرید)", "SHORT": "🔴 SHORT (فروش)"}
+SIDE_SHORT = {"LONG": "🟢 LONG", "SHORT": "🔴 SHORT"}
+DISCLAIMER = "<i>⚠️ توصیه مالی نیست؛ مدیریت سرمایه با خودتان.</i>"
 
 
 def sym_name(market: str, symbol: str) -> str:
@@ -243,7 +237,7 @@ def sym_name(market: str, symbol: str) -> str:
 
 
 def sum_line(s: dict) -> str:
-    return f"{s['total']} سیگنال · برد {winrate(s)}٪ · {s['r']:+.1f}R"
+    return f"{s['total']} سیگنال · برد {ltr(str(winrate(s)) + '%')} · {r_str(s['r'])}"
 
 
 def stat_line(stats: dict, mk: str, days: int = 30) -> str:
@@ -252,7 +246,7 @@ def stat_line(stats: dict, mk: str, days: int = 30) -> str:
     if not s or not s["total"]:
         return f"📊 آمار {MARKET_FA[mk]}: هنوز سیگنال بسته‌شده‌ای نداریم"
     note = " (نمونه‌ی کم)" if s["total"] < 20 else ""
-    return f"📊 نتیجه {days} روزه {MARKET_FA[mk]}: {sum_line(s)}{note}"
+    return f"📊 <b>نتیجه {days} روزه {MARKET_FA[mk]}</b>\n{sum_line(s)}{note}"
 
 
 def age_text(created) -> str:
@@ -274,48 +268,89 @@ def sig_from_row(row) -> dict:
 
 def format_signal_block(sig: dict, market: str, sid: int | None = None,
                         age: str | None = None, locked: bool = False) -> str:
-    head = f"🚨 <b>سیگنال{f' #{sid}' if sid else ''}: {SIDE_FA[sig['side']]}</b> · قدرت {sig['score']}"
-    if age:
-        head += f" · {age}"
-    out = [head]
-    if locked:
-        if market == "futures" and sig.get("leverage"):
-            out.append(f"⚙️ اهرم پیشنهادی: حداکثر {sig['leverage']}x (ایزوله)")
-        out.append("🔒 ورود، استاپ و تارگت‌ها فقط برای VIP")
-        return "\n".join(out)
-    out.append(f"🎯 ورود <code>{fmt(sig['entry'])}</code> | "
-               f"🛑 استاپ <code>{fmt(sig['sl'])}</code> ({sig['sl_pct']:.2f}%)")
-    out.append("✅ تارگت‌ها: " + " · ".join(f"<code>{fmt(t)}</code>" for t in sig["tps"]))
+    title = f"سیگنال{f' #{sid}' if sid else ''} · {SIDE_SHORT[sig['side']]}"
+    sub = f"💪 قدرت {sig['score']}/100  {bar(sig['score'])}" + (f"\n🕒 {age}" if age else "")
+    lev = None
     if market == "futures" and sig.get("leverage"):
-        out.append(f"⚙️ اهرم: حداکثر {sig['leverage']}x (ایزوله)")
-    out.append("📌 بعد از تارگت ۱، استاپ را روی نقطه ورود بگذارید.")
-    return "\n".join(out)
+        lev = f"⚙️ اهرم: حداکثر {ltr(str(sig['leverage']) + 'x')} (ایزوله)"
+    if locked:
+        rows = ["🎯 ورود  ▒▒▒▒▒▒", "🛑 استاپ  ▒▒▒▒▒▒", "✅ تارگت‌ها  ▒▒▒▒▒▒"]
+        if lev:
+            rows.append(lev)
+        return page(head("🚨", title, sub), card(rows),
+                    "🔒 <b>ورود، استاپ و تارگت‌ها فقط برای VIP</b>")
+    rows = [f"🎯 ورود:  {price(sig['entry'])}",
+            f"🛑 استاپ:  {price(sig['sl'])}  ({ltr('-' + format(sig['sl_pct'], '.2f') + '%')})",
+            ""]
+    for i, t in enumerate(sig["tps"], 1):
+        rows.append(f"✅ تارگت {i}:  {price(t)}  ({ltr(f'+{i}R')})")
+    if lev:
+        rows += ["", lev]
+    return page(head("🚨", title, sub), card(rows),
+                "📌 بعد از تارگت ۱، استاپ را روی نقطه‌ی ورود بگذارید (ریسک‌فری).")
 
 
 def format_analysis(an: Analysis, locked: bool = False, stat_line: str | None = None,
                     sid: int | None = None, age: str | None = None) -> str:
-    lines = [
-        f"📊 <b>{sym_name(an.market, an.symbol)}</b> · {MARKET_FA[an.market]} · {an.tf}",
-        f"💰 <code>{fmt(an.price)}</code> | {an.trend} | RSI {an.rsi:.0f}",
-    ]
-    lv = []
+    top = head("📊", f"{sym_name(an.market, an.symbol)}",
+               f"{MARKET_FA[an.market]} · تایم‌فریم {an.tf}")
+    rows = [f"💰 قیمت:  {price(an.price)}",
+            f"📈 روند:  {an.trend}   ·   RSI {ltr(f'{an.rsi:.0f}')}"]
     if an.support:
-        lv.append(f"🟢 حمایت <code>{fmt(an.support)}</code>")
+        rows.append(f"🟢 حمایت:  {price(an.support)}")
     if an.resistance:
-        lv.append(f"🔴 مقاومت <code>{fmt(an.resistance)}</code>")
-    if lv:
-        lines.append(" · ".join(lv))
-    lines.append(f"امتیاز خرید <b>{an.long_score}</b> | فروش <b>{an.short_score}</b> (از ۱۰۰)")
+        rows.append(f"🔴 مقاومت:  {price(an.resistance)}")
+    scores = [f"🟢 خرید   {bar(an.long_score)}  <b>{an.long_score}</b>",
+              f"🔴 فروش   {bar(an.short_score)}  <b>{an.short_score}</b>"]
     reasons = (an.reasons_long if an.long_score >= an.short_score else an.reasons_short)[:3]
-    if reasons:
-        lines.append("• " + " · ".join(reasons))
-    lines.append("")
+    why = "\n".join(f"✔️ {r}" for r in reasons)
     if an.signal:
-        lines.append(format_signal_block(an.signal, an.market, sid, age, locked))
+        verdict = format_signal_block(an.signal, an.market, sid, age, locked)
     else:
-        why = GATE_FA.get(an.blocked or "", "شرایط کامل نشده")
-        lines.append(f"⏸ <b>فعلاً سیگنال ورود نیست</b> — {why}. صبر هم یه پوزیشنه.")
-    if stat_line:
-        lines += ["", stat_line]
-    lines.append("<i>⚠️ توصیه مالی نیست.</i>")
-    return "\n".join(lines)
+        reason = GATE_FA.get(an.blocked or "", "شرایط کامل نشده")
+        verdict = page("⏸ <b>فعلاً سیگنال ورود نیست</b>", f"❔ {reason}",
+                       "🧘 <i>صبر هم یه پوزیشنه.</i>")
+    blocks = [top, card(rows), "⚖️ <b>امتیاز بازار</b>\n" + "\n".join(scores), why, verdict, stat_line,
+              DISCLAIMER]
+    return page(*blocks)
+
+
+# ---------------- پیام رویدادها (تارگت / استاپ) ----------------
+def _event_card(tag: str, side: str, mk: str, entry: float, exit_p: float | None, r: float,
+                note: str | None = None) -> str:
+    rows = [f"{tag} · {SIDE_SHORT[side]} · {MARKET_FA[mk]}",
+            f"ورود {price(entry)}" + (f"  ←  خروج {price(exit_p)}" if exit_p else ""),
+            f"📐 نتیجه:  <b>{r_str(r)}</b>"]
+    if note:
+        rows.append(note)
+    return card(rows)
+
+
+def event_text(kind: str, s, r: float, price_now: float, n: int = 0, free: bool = False,
+               target: float | None = None) -> str:
+    """kind: sl / be / tp / tp3. free=True برای کاربر رایگانی که سیگنال قفل‌شده را دیده."""
+    mk, side = s["market"], s["side"]
+    nm = f"{sym_name(mk, s['symbol'])} #{s['id']}"
+    if kind == "sl":
+        top = head("🛑", "حد ضرر خورد", nm)
+        body = _event_card(nm, side, mk, s["entry"], price_now, r)
+        tail = "💬 ضرر بخشی از بازیه؛ مدیریت سرمایه همین‌جا نجاتت می‌ده. نتایج، برد و باخت، شفاف ثبت می‌شه."
+    elif kind == "be":
+        top = head("⚪️", f"بعد از تارگت {n} ریسک‌فری بسته شد", nm)
+        body = _event_card(nm, side, mk, s["entry"], price_now, r)
+        tail = "🛡 سود بخشی گرفته شد و بقیه بدون ضرر بسته شد."
+    elif kind == "tp3":
+        top = head("🏆", "هر ۳ تارگت خورد!", nm)
+        body = _event_card(nm, side, mk, s["entry"], price_now, r)
+        tail = "🎉 سیگنال کامل بسته شد."
+    else:
+        top = head("✅", f"تارگت {n} خورد", nm)
+        rows = [f"{nm} · {SIDE_SHORT[side]}", f"🎯 تارگت {n}:  {price(target)}",
+                f"📐 سود فعلی:  <b>{r_str(float(n))}</b>"]
+        body = card(rows)
+        tail = "📌 استاپ را بیارید روی نقطه‌ی ورود (ریسک‌فری)."
+    if free:
+        if kind in ("tp", "tp3"):
+            tail += "\n🔒 ورود و استاپ برات قفل بود؛ با VIP از اول همراهش باش."
+        top = top.replace(nm, f"سیگنالی که دیده بودی · {nm}")
+    return page(top, body, tail)
