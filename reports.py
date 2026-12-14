@@ -41,27 +41,28 @@ async def admin_breakdown() -> str:
     return "\n".join(out)
 
 
+PAPER_TITLES = {3: "v3 · ترند لاین + روند بالاتر", 4: "v4 · شکست دانچین + روند بالاتر"}
+
+
 async def v3_report() -> str:
-    """گزارش ادمین: عملکرد زنده‌ی v3 (آزمایشی) از ابتدا."""
-    from strategy.results import group, realized_r, summarize, winrate
+    """گزارش ادمین: عملکرد زنده‌ی استراتژی‌های آزمایشی (v3، v4) از ابتدا."""
+    from strategy.results import group, summarize, winrate
     from ui import card, head, ltr, page, r_str
     rows = await db.paper_rows()
-    open_n = sum(1 for r in rows if r["status"] == "open")
-    closed = [r for r in rows if r["status"] != "open" and not (r["status"] == "expired" and r["hit_tp"] == 0)]
-    if not closed:
-        return page(head("🧪", "v3 آزمایشی", "ترند لاین + روند بالاتر"),
-                    f"هنوز سیگنال بسته‌شده‌ای نداریم. باز: {open_n}")
-    tot = summarize(closed)
-    avg = tot["r"] / tot["total"]
-    by_side = group(closed, lambda r: r["side"])
-    by_coin = group(closed, lambda r: r["symbol"])
-    sides = [f"{k}: {v['total']} · برد {ltr(str(winrate(v)) + '%')} · {r_str(v['r'])}" for k, v in by_side.items()]
-    coins = [f"▫️ {k}: {v['total']} · {r_str(v['r'])}" for k, v in
-             sorted(by_coin.items(), key=lambda kv: -kv[1]["total"])]
-    note = "نمونه‌ی کم؛ هنوز نتیجه‌گیری نکن." if tot["total"] < 30 else \
-        "بک‌تست میانگین ‎+0.13 تا +0.19R‎ (بعد از کارمزد) داشت؛ R زنده قبل از کارمزد است (حدود ۰.۰۶R کم کن)."
-    return page(head("🧪", "v3 آزمایشی", "ترند لاین + روند بالاتر · از ابتدا"),
-                card([f"📈 {tot['total']} سیگنال · برد {ltr(str(winrate(tot)) + '%')}",
-                      f"🧮 جمع {r_str(tot['r'])} · میانگین {ltr(f'{avg:+.2f}R')}",
-                      f"🔔 باز: {open_n}"]),
-                "\n".join(sides), "\n".join(coins), f"<i>{note}</i>")
+    blocks = [head("🧪", "استراتژی‌های آزمایشی", "ثبت زنده، بدون ارسال به کاربران")]
+    for ver, title in PAPER_TITLES.items():
+        mine = [r for r in rows if r["ver"] == ver]
+        open_n = sum(1 for r in mine if r["status"] == "open")
+        closed = [r for r in mine if r["status"] != "open" and not (r["status"] == "expired" and r["hit_tp"] == 0)]
+        if not closed:
+            blocks.append(f"<b>{title}</b>\nهنوز سیگنال بسته‌شده‌ای نداریم · باز: {open_n}")
+            continue
+        tot = summarize(closed)
+        avg = tot["r"] / tot["total"]
+        sides = [f"{k}: {v['total']} · {r_str(v['r'])}" for k, v in group(closed, lambda r: r["side"]).items()]
+        note = "نمونه‌ی کم؛ نتیجه‌گیری نکن." if tot["total"] < 30 else "حداقل چند هفته؛ R زنده قبل از کارمزد (≈۰.۰۶R)."
+        blocks.append(card([f"<b>{title}</b>",
+                            f"📈 {tot['total']} سیگنال · برد {ltr(str(winrate(tot)) + '%')} · باز {open_n}",
+                            f"🧮 جمع {r_str(tot['r'])} · میانگین {ltr(f'{avg:+.2f}R')}", " · ".join(sides)])
+                      + f"\n<i>{note}</i>")
+    return page(*blocks)

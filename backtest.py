@@ -218,7 +218,11 @@ def lab_row(trades: list[dict], split_t: int) -> dict:
         m = sum(x["r_net"] for x in counted) / n
         var = sum((x["r_net"] - m) ** 2 for x in counted) / (n - 1)
         t = m / ((var / n) ** 0.5) if var > 0 else None
-    return {"t": t, "n": n, "win": round(100 * sum(1 for x in counted if x["hit"] >= 1) / n) if n else 0,
+    side = {}
+    for sd in ("LONG", "SHORT"):
+        sub = [x for x in counted if x["side"] == sd]
+        side[sd] = (len(sub), avg(sub))
+    return {"side": side, "t": t, "n": n, "win": round(100 * sum(1 for x in counted if x["hit"] >= 1) / n) if n else 0,
             "net": sum(x["r_net"] for x in counted), "avg": avg(counted),
             "a1": avg(first), "a2": avg(second), "n1": len(first), "n2": len(second)}
 
@@ -264,7 +268,7 @@ async def run_lab(days: int, tf: str, progress=None) -> str:
 
     rows = []
     for name in LAB:
-        for use_htf in ((False,) if name == "rand" else (False, True)):
+        for use_htf in (False, True):
             trades = []
             for c in usable:
                 trades += await asyncio.to_thread(
@@ -290,8 +294,9 @@ async def run_lab(days: int, tf: str, progress=None) -> str:
         h1 = r_str(r["a1"]) if r["a1"] is not None else "-"
         h2 = r_str(r["a2"]) if r["a2"] is not None else "-"
         t = f"{r['t']:+.1f}" if r.get("t") is not None else "-"
+        ls = " · ".join(f"{k[0]} {v[0]}→{r_str(v[1])}" for k, v in r["side"].items() if v[0])
         out.append(f"{lab_verdict(r)} <b>{label}</b>\n    {r['n']} · {r['win']}٪ · {r_str(r['avg'])} · "
-                   f"t={ltr(t)} · {h1} ← {h2}")
+                   f"t={ltr(t)} · {h1} ← {h2}\n    {ls}")
     good = [lb for lb, r in rows if lab_verdict(r) in ("✅", "🔶")]
     out += ["",
             "✅ قوی (میانگین مثبت، هر دو نیمه مثبت، t ≥ 3، ≥۴۰ معامله) · 🔶 امیدوارکننده (t ≥ 2) · "

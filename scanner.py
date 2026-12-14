@@ -24,6 +24,7 @@ import keyboards as K
 from data import market
 from data.context import get_context
 from strategy.lab import Ctx, det_tl
+from strategy.lab2 import det_brk
 from strategy.results import realized_r
 from strategy.signals import (DISCLAIMER, MARKET_FA, analyze, event_text, format_signal_block,
                               sig_from_row, stat_line, sym_name)
@@ -62,7 +63,7 @@ async def _send_vips(bot: Bot, text: str) -> set[int]:
 async def _event(bot: Bot, s, vip_text: str, free_text: str, buy: bool):
     """خبر یک رویداد سیگنال: VIPها (اگر سیگنال ارسال‌شده است) + همه‌ی کسانی که در تحلیل دیده‌اند."""
     if s["src"] == "paper":                      # v3 آزمایشی: فقط برای ادمین‌ها
-        await _notify_admins(bot, "🧪 <b>آزمایشی v3</b>\n" + vip_text)
+        await _notify_admins(bot, "🧪 <b>آزمایشی</b>\n" + vip_text)
         return
     sent: set[int] = set()
     if s["broadcast"]:
@@ -111,29 +112,35 @@ async def _update_mode(bot: Bot) -> bool:
     return paper
 
 
+PAPER = {3: ("ترند لاین + روند بالاتر", det_tl), 4: ("شکست دانچین + روند بالاتر", det_brk)}
+
+
 async def scan_v3(bot: Bot) -> int:
-    """v3 (ترند لاین + هم‌جهت با روند تایم‌فریم بالاتر): فقط ثبت آزمایشی و اطلاع به ادمین‌ها."""
+    """استراتژی‌های آزمایشی (v3، v4): هم‌جهت با روند تایم‌فریم بالاتر؛ فقط ثبت و اطلاع به ادمین‌ها."""
     new, tf = 0, config.SCAN_TIMEFRAME
     for sym in config.CRYPTO_COINS:
         try:
-            if any(r["src"] == "paper" for r in await db.open_for("futures", sym)):
-                continue
-            last = await db.last_paper_closed("futures", sym)
-            if last and last["status"] == "sl" and \
-                    (db.now() - last["closed"]).total_seconds() / 3600 < config.COOLDOWN_H:
-                continue
+            open_ = [r for r in await db.open_for("futures", sym) if r["src"] == "paper"]
             candles = (await market.klines("futures", sym, tf, 300))[:-1]
             ctx = await get_context("futures", sym, tf)
-            sig = det_tl(Ctx(candles), len(candles) - 1)
-            if not sig or ctx["htf"] != ("up" if sig["side"] == "LONG" else "down"):
-                continue
-            sid = await db.add_signal("futures", sym, tf, sig, broadcast=False, src="paper", ver=3)
-            new += 1
-            await _notify_admins(bot, page(
-                head("🧪", "سیگنال آزمایشی v3", f"{sym_name('futures', sym)} · ترند لاین + روند بالاتر"),
-                format_signal_block(sig, "futures", sid), "فقط ثبت و پیگیری می‌شه؛ برای کاربران نمی‌ره."))
+            cx = Ctx(candles)
+            for ver, (title, det) in PAPER.items():
+                if any(r["ver"] == ver for r in open_):
+                    continue
+                last = await db.last_paper_closed("futures", sym, ver)
+                if last and last["status"] == "sl" and \
+                        (db.now() - last["closed"]).total_seconds() / 3600 < config.COOLDOWN_H:
+                    continue
+                sig = det(cx, len(candles) - 1)
+                if not sig or ctx["htf"] != ("up" if sig["side"] == "LONG" else "down"):
+                    continue
+                sid = await db.add_signal("futures", sym, tf, sig, broadcast=False, src="paper", ver=ver)
+                new += 1
+                await _notify_admins(bot, page(
+                    head("🧪", f"سیگنال آزمایشی v{ver}", f"{sym_name('futures', sym)} · {title}"),
+                    format_signal_block(sig, "futures", sid), "فقط ثبت و پیگیری می‌شه؛ برای کاربران نمی‌ره."))
         except Exception as e:  # noqa: BLE001
-            log.warning("v3 %s: %s", sym, e)
+            log.warning("paper %s: %s", sym, e)
         await asyncio.sleep(0.3)
     return new
 

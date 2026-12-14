@@ -256,17 +256,17 @@ async def last_closed_for(market, symbol, n: int = 2):
            ORDER BY closed DESC LIMIT $3""", market, symbol, n)
 
 
-async def last_paper_closed(market, symbol):
+async def last_paper_closed(market, symbol, ver=3):
     """آخرین سیگنال آزمایشی (v3) بسته‌شده‌ی یک ارز برای توقف بعد از استاپ."""
     return await pool.fetchrow(
         """SELECT status, closed FROM gufo_signals
-           WHERE market=$1 AND symbol=$2 AND src='paper' AND status IN ('sl','be','tp3')
-           ORDER BY closed DESC LIMIT 1""", market, symbol)
+           WHERE market=$1 AND symbol=$2 AND src='paper' AND ver=$3 AND status IN ('sl','be','tp3')
+           ORDER BY closed DESC LIMIT 1""", market, symbol, ver)
 
 
 async def paper_rows(days: int = 365):
     return await pool.fetch(
-        """SELECT id, market, symbol, tf, side, status, hit_tp, entry, sl, exit_price, created, closed
+        """SELECT id, ver, market, symbol, tf, side, status, hit_tp, entry, sl, exit_price, created, closed
            FROM gufo_signals WHERE src='paper' AND created > now() - make_interval(days => $1)
            ORDER BY created DESC""", days)
 
