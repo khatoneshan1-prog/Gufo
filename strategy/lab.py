@@ -294,3 +294,7 @@ NAMES_FA = {"sr": "حمایت/مقاومت", "ob": "اوردر بلاک", "tl": 
 from . import lab2  # noqa: E402  (ثبت استراتژی‌های بیشتر)
 LAB.update(lab2.DETS)
 NAMES_FA.update(lab2.NAMES)
+
+from . import lab3  # noqa: E402
+LAB.update(lab3.DETS)
+NAMES_FA.update(lab3.NAMES)

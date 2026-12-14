@@ -227,16 +227,20 @@ def lab_row(trades: list[dict], split_t: int) -> dict:
             "a1": avg(first), "a2": avg(second), "n1": len(first), "n2": len(second)}
 
 
-def lab_verdict(r: dict) -> str:
+def lab_verdict(r: dict, delta: float | None = None) -> str:
     """✅ فقط با شواهد قوی: چون ده‌ها روش سنجیده می‌شود، آستانه‌ی t بالاتر از معمول است."""
     if r["n"] < 40 or r["avg"] is None:
         return "❔"
     both = (r["a1"] or 0) > 0 and (r["a2"] or 0) > 0
     t = r.get("t") or 0
+    good = None
     if r["avg"] > 0.05 and both and t >= 3:
-        return "✅"
-    if r["avg"] > 0 and both and t >= 2:
-        return "🔶"
+        good = "✅"
+    elif r["avg"] > 0 and both and t >= 2:
+        good = "🔶"
+    if good:
+        # باید از ورود تصادفی هم‌فیلتر بهتر باشد؛ وگرنه سود از فیلتر/بازار است نه روش
+        return good if (delta is None or delta > 0.05) else "🟠"
     if r["avg"] > 0:
         return "🟡"
     return "❌"
@@ -274,13 +278,19 @@ async def run_lab(days: int, tf: str, progress=None) -> str:
                 trades += await asyncio.to_thread(
                     simulate_lab, ctxs[c], tf, c, name, htf_data.get(c) if use_htf else None)
             label = NAMES_FA[name] + (" + روند بالاتر" if use_htf else "")
-            rows.append((label, lab_row(trades, split_t)))
+            rows.append((label, lab_row(trades, split_t), name, use_htf))
             if progress:
                 await progress(f"⚙️ {label}")
     base = []
     for c in usable:
         base += await asyncio.to_thread(simulate, data[c], tf, c, "v2", htf_data.get(c), None)
-    rows.append(("v2 فعلی ربات", lab_row(base, split_t)))
+    rows.append(("v2 فعلی ربات", lab_row(base, split_t), "v2", True))
+    baseline = {h: next((r["avg"] for _, r, n, uh in rows if n == "rand" and uh == h), None)
+                for h in (False, True)}
+    for _, r, n, uh in rows:
+        b = baseline.get(uh)
+        r["delta"] = (r["avg"] - b) if (r["avg"] is not None and b is not None) else None
+    rows = [(lb, r) for lb, r, _, _ in rows]
 
     rows.sort(key=lambda x: (x[1]["avg"] if x[1]["avg"] is not None else -9), reverse=True)
     real_days = min(len(data[c]) for c in usable) * tf_ms / 86_400_000
@@ -295,12 +305,14 @@ async def run_lab(days: int, tf: str, progress=None) -> str:
         h2 = r_str(r["a2"]) if r["a2"] is not None else "-"
         t = f"{r['t']:+.1f}" if r.get("t") is not None else "-"
         ls = " · ".join(f"{k[0]} {v[0]}→{r_str(v[1])}" for k, v in r["side"].items() if v[0])
-        out.append(f"{lab_verdict(r)} <b>{label}</b>\n    {r['n']} · {r['win']}٪ · {r_str(r['avg'])} · "
-                   f"t={ltr(t)} · {h1} ← {h2}\n    {ls}")
-    good = [lb for lb, r in rows if lab_verdict(r) in ("✅", "🔶")]
+        dl = f" · Δ{r_str(r['delta'])}" if r.get("delta") is not None else ""
+        out.append(f"{lab_verdict(r, r.get('delta'))} <b>{label}</b>\n    {r['n']} · {r['win']}٪ · "
+                   f"{r_str(r['avg'])} · t={ltr(t)}{dl}\n    {h1} ← {h2} · {ls}")
+    good = [lb for lb, r in rows if lab_verdict(r, r.get("delta")) in ("✅", "🔶")]
     out += ["",
             "✅ قوی (میانگین مثبت، هر دو نیمه مثبت، t ≥ 3، ≥۴۰ معامله) · 🔶 امیدوارکننده (t ≥ 2) · "
-            "🟡 فقط کل مثبت · ❌ منفی · ❔ نمونه کم",
+            "🟠 مثبت ولی از «تصادفی هم‌فیلتر» بهتر نیست (سود از فیلتر/بازاره) · "
+            "🟡 فقط کل مثبت · ❌ منفی · ❔ نمونه کم  ·  Δ = اختلاف با «تصادفی» هم‌فیلتر",
             f"🧮 چون {len(rows)} روش را روی یک داده سنجیدیم، چند تا شانسی مثبت می‌شن؛ t بالای ۳ لازمه. "
             "«تصادفی» مبنای مقایسه است.",
             ("🎯 کاندیدها: " + "، ".join(good)) if good else "🎯 هیچ روشی شواهد قوی نداشت."]
