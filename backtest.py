@@ -14,6 +14,7 @@ import config
 from data import market
 from data.context import HTF
 from strategy.results import realized_r
+from strategy.targets import structural_targets
 from strategy.signals import analyze, htf_trend
 
 log = logging.getLogger("backtest")
@@ -57,7 +58,7 @@ def _resolve(candles, i, sig, n, max_hold, fee, coin):
             break
     else:
         k = min(n - 1, i + max_hold)
-    r_gross = realized_r(status, hit)
+    r_gross = realized_r(status, hit, sig.get("rs"))
     r_net = r_gross - (2 * fee / risk_frac if risk_frac else 0)
     return {"coin": coin, "side": sig["side"], "t": candles[i]["t"], "status": status, "hit": hit,
             "r": r_gross, "r_net": r_net}, k
@@ -176,7 +177,8 @@ async def run(days: int, tf: str, progress=None) -> str:
 
 
 # ---------------- آزمایشگاه: مقایسه‌ی چند استراتژی ----------------
-def simulate_lab(ctx, tf, coin, name, htf_candles=None, fee=None, cooldown_h=None) -> list[dict]:
+def simulate_lab(ctx, tf, coin, name, htf_candles=None, fee=None, cooldown_h=None,
+                 struct=False) -> list[dict]:
     """اجرای یک آشکارساز lab روی ارز؛ اگر htf_candles بدهیم فقط سیگنال هم‌جهت روند بالاتر می‌ماند."""
     from strategy.lab import LAB
     fee = config.BT_FEE if fee is None else fee
@@ -199,6 +201,8 @@ def simulate_lab(ctx, tf, coin, name, htf_candles=None, fee=None, cooldown_h=Non
         if not sig:
             i += 1
             continue
+        if struct:
+            sig = structural_targets(ctx, i, sig)
         trade, k = _resolve(candles, i, sig, n, max_hold, fee, coin)
         trades.append(trade)
         i = k + 1 + (cool if trade["status"] == "sl" else 0)
@@ -270,27 +274,37 @@ async def run_lab(days: int, tf: str, progress=None) -> str:
     t1 = max(data[c][-1]["t"] for c in usable)
     split_t = t0 + int(0.6 * (t1 - t0))
 
-    rows = []
-    for name in LAB:
-        for use_htf in (False, True):
-            trades = []
-            for c in usable:
-                trades += await asyncio.to_thread(
-                    simulate_lab, ctxs[c], tf, c, name, htf_data.get(c) if use_htf else None)
-            label = NAMES_FA[name] + (" + روند بالاتر" if use_htf else "")
-            rows.append((label, lab_row(trades, split_t), name, use_htf))
-            if progress:
-                await progress(f"⚙️ {label}")
+    rows = []                       # (برچسب، آمار، نام، فیلتر روند؟، تارگت ساختاری؟)
+    variants = [(n, h, False) for n in LAB for h in (False, True)]
+    variants += [(n, h, True) for n in ("brk", "tl", "rand") for h in (False, True)]
+    for name, use_htf, struct in variants:
+        trades = []
+        for c in usable:
+            trades += await asyncio.to_thread(
+                simulate_lab, ctxs[c], tf, c, name, htf_data.get(c) if use_htf else None, None, None, struct)
+        label = NAMES_FA[name] + (" + روند بالاتر" if use_htf else "") + (" + تارگت ساختاری" if struct else "")
+        rows.append((label, lab_row(trades, split_t), name, use_htf, struct))
+        if progress:
+            await progress(f"⚙️ {label}")
     base = []
     for c in usable:
         base += await asyncio.to_thread(simulate, data[c], tf, c, "v2", htf_data.get(c), None)
-    rows.append(("v2 فعلی ربات", lab_row(base, split_t), "v2", True))
-    baseline = {h: next((r["avg"] for _, r, n, uh in rows if n == "rand" and uh == h), None)
-                for h in (False, True)}
-    for _, r, n, uh in rows:
-        b = baseline.get(uh)
+    rows.append(("v2 فعلی ربات", lab_row(base, split_t), "v2", True, False))
+    baseline = {(h, st): next((r["avg"] for _, r, n, uh, us in rows if n == "rand" and uh == h and us == st), None)
+                for h in (False, True) for st in (False, True)}
+    for _, r, n, uh, us in rows:
+        b = baseline.get((uh, us))
         r["delta"] = (r["avg"] - b) if (r["avg"] is not None and b is not None) else None
-    rows = [(lb, r) for lb, r, _, _ in rows]
+    # مقایسه‌ی مستقیم تارگت فعلی با ساختاری (روی ورود یکسان)
+    cmp_lines = []
+    idx = {(n, uh, us): r for _, r, n, uh, us in rows}
+    for n in ("brk", "tl", "rand"):
+        for h in (False, True):
+            a_, b_ = idx.get((n, h, False)), idx.get((n, h, True))
+            if a_ and b_ and a_["n"] and b_["n"]:
+                cmp_lines.append(f"▫️ {NAMES_FA[n]}{' + روند' if h else ''}: فعلی {r_str(a_['avg'])} "
+                                 f"(برد {a_['win']}٪) ← ساختاری {r_str(b_['avg'])} (برد {b_['win']}٪)")
+    rows = [(lb, r) for lb, r, _, _, _ in rows]
 
     rows.sort(key=lambda x: (x[1]["avg"] if x[1]["avg"] is not None else -9), reverse=True)
     real_days = min(len(data[c]) for c in usable) * tf_ms / 86_400_000
@@ -308,6 +322,8 @@ async def run_lab(days: int, tf: str, progress=None) -> str:
         dl = f" · Δ{r_str(r['delta'])}" if r.get("delta") is not None else ""
         out.append(f"{lab_verdict(r, r.get('delta'))} <b>{label}</b>\n    {r['n']} · {r['win']}٪ · "
                    f"{r_str(r['avg'])} · t={ltr(t)}{dl}\n    {h1} ← {h2} · {ls}")
+    if cmp_lines:
+        out += ["", "<b>🎯 تارگت فعلی ← ساختاری (ورود یکسان)</b>"] + cmp_lines
     good = [lb for lb, r in rows if lab_verdict(r, r.get("delta")) in ("✅", "🔶")]
     out += ["",
             "✅ قوی (میانگین مثبت، هر دو نیمه مثبت، t ≥ 3، ≥۴۰ معامله) · 🔶 امیدوارکننده (t ≥ 2) · "

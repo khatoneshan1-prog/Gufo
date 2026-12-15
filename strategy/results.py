@@ -10,9 +10,26 @@
 """
 
 
-def realized_r(status: str, hit: int) -> float:
+DEFAULT_RS = (1.0, 2.0, 3.0)
+
+
+def rs_from_row(r):
+    """R هر تارگت از روی ردیف (ورود، استاپ، تارگت‌ها)؛ None اگر داده کافی نباشد."""
+    try:
+        e, sl = r["entry"], r["sl"]
+        risk = abs(e - sl)
+        if not risk:
+            return None
+        return [abs(r[k] - e) / risk for k in ("tp1", "tp2", "tp3")]
+    except (KeyError, TypeError, IndexError):
+        return None
+
+
+def realized_r(status: str, hit: int, rs=None) -> float:
+    """rs: R هر تارگت (پیش‌فرض ۱،۲،۳). هر تارگت یک‌سوم پوزیشن را می‌بندد."""
+    rs = rs or DEFAULT_RS
     if hit >= 1:
-        return sum(range(1, hit + 1)) / 3
+        return sum(rs[:hit]) / 3
     if status == "sl":
         return -1.0
     return 0.0
@@ -29,7 +46,7 @@ def summarize(rows) -> dict:
         if not counted(st, hit):
             continue
         out["total"] += 1
-        out["r"] += realized_r(st, hit)
+        out["r"] += realized_r(st, hit, rs_from_row(r))
         if hit >= 1:
             out["win"] += 1
         else:

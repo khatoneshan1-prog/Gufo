@@ -266,7 +266,7 @@ async def last_paper_closed(market, symbol, ver=3):
 
 async def paper_rows(days: int = 365):
     return await pool.fetch(
-        """SELECT id, ver, market, symbol, tf, side, status, hit_tp, entry, sl, exit_price, created, closed
+        """SELECT id, ver, market, symbol, tf, side, status, hit_tp, entry, sl, tp1, tp2, tp3, exit_price, created, closed
            FROM gufo_signals WHERE src='paper' AND created > now() - make_interval(days => $1)
            ORDER BY created DESC""", days)
 

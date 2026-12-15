@@ -282,8 +282,9 @@ def format_signal_block(sig: dict, market: str, sid: int | None = None,
     rows = [f"🎯 ورود:  {price(sig['entry'])}",
             f"🛑 استاپ:  {price(sig['sl'])}  ({ltr('-' + format(sig['sl_pct'], '.2f') + '%')})",
             ""]
+    rs = sig.get("rs") or (1, 2, 3)
     for i, t in enumerate(sig["tps"], 1):
-        rows.append(f"✅ تارگت {i}:  {price(t)}  ({ltr(f'+{i}R')})")
+        rows.append(f"✅ تارگت {i}:  {price(t)}  ({ltr(f'+{rs[i - 1]:.1f}R')})")
     if lev:
         rows += ["", lev]
     return page(head("🚨", title, sub), card(rows),
@@ -346,7 +347,7 @@ def event_text(kind: str, s, r: float, price_now: float, n: int = 0, free: bool 
     else:
         top = head("✅", f"تارگت {n} خورد", nm)
         rows = [f"{nm} · {SIDE_SHORT[side]}", f"🎯 تارگت {n}:  {price(target)}",
-                f"📐 سود فعلی:  <b>{r_str(float(n))}</b>"]
+                f"📐 سود این تارگت:  <b>{r_str(r if r else float(n))}</b>"]
         body = card(rows)
         tail = "📌 استاپ را بیارید روی نقطه‌ی ورود (ریسک‌فری)."
     if free:

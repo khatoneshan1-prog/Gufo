@@ -25,7 +25,8 @@ from data import market
 from data.context import get_context
 from strategy.lab import Ctx, det_tl
 from strategy.lab2 import det_brk
-from strategy.results import realized_r
+from strategy.results import realized_r, rs_from_row
+from strategy.targets import structural_targets
 from strategy.signals import (DISCLAIMER, MARKET_FA, analyze, event_text, format_signal_block,
                               sig_from_row, stat_line, sym_name)
 from ui import head, page
@@ -112,7 +113,11 @@ async def _update_mode(bot: Bot) -> bool:
     return paper
 
 
-PAPER = {3: ("ترند لاین + روند بالاتر", det_tl), 4: ("شکست دانچین + روند بالاتر", det_brk)}
+# نسخه: (عنوان، آشکارساز، تارگت ساختاری؟) — همه هم‌جهت با روند تایم‌فریم بالاتر
+PAPER = {3: ("ترند لاین + روند بالاتر", det_tl, False),
+         4: ("شکست دانچین + روند بالاتر", det_brk, False),
+         5: ("ترند لاین + روند + تارگت ساختاری", det_tl, True),
+         6: ("شکست دانچین + روند + تارگت ساختاری", det_brk, True)}
 
 
 async def scan_v3(bot: Bot) -> int:
@@ -124,7 +129,7 @@ async def scan_v3(bot: Bot) -> int:
             candles = (await market.klines("futures", sym, tf, 300))[:-1]
             ctx = await get_context("futures", sym, tf)
             cx = Ctx(candles)
-            for ver, (title, det) in PAPER.items():
+            for ver, (title, det, struct) in PAPER.items():
                 if any(r["ver"] == ver for r in open_):
                     continue
                 last = await db.last_paper_closed("futures", sym, ver)
@@ -134,6 +139,8 @@ async def scan_v3(bot: Bot) -> int:
                 sig = det(cx, len(candles) - 1)
                 if not sig or ctx["htf"] != ("up" if sig["side"] == "LONG" else "down"):
                     continue
+                if struct:
+                    sig = structural_targets(cx, len(candles) - 1, sig)
                 sid = await db.add_signal("futures", sym, tf, sig, broadcast=False, src="paper", ver=ver)
                 new += 1
                 await _notify_admins(bot, page(
@@ -227,7 +234,7 @@ async def track_once(bot: Bot, include_forex: bool):
         if stopped:
             status = "be" if hit >= 1 else "sl"
             await db.update_signal(s["id"], hit, status, exit_price=p)
-            r = realized_r(status, hit)
+            r = realized_r(status, hit, rs_from_row(s))
             kind = "be" if status == "be" else "sl"
             await _event(bot, s, ev(kind, r=r, n=hit), evf(kind, r=r, n=hit), buy=False)
             continue
@@ -238,13 +245,14 @@ async def track_once(bot: Bot, include_forex: bool):
         if new_hit > hit:
             if new_hit == 3:
                 await db.update_signal(s["id"], 3, "tp3", exit_price=p)
-                r = realized_r("tp3", 3)
+                r = realized_r("tp3", 3, rs_from_row(s))
                 await _event(bot, s, ev("tp3", r=r), evf("tp3", r=r), buy=True)
             else:
                 await db.update_signal(s["id"], new_hit)
                 tg = tps[new_hit - 1]
-                await _event(bot, s, ev("tp", n=new_hit, target=tg),
-                             evf("tp", n=new_hit, target=tg), buy=True)
+                rt = (rs_from_row(s) or (1, 2, 3))[new_hit - 1]
+                await _event(bot, s, ev("tp", n=new_hit, target=tg, r=rt),
+                             evf("tp", n=new_hit, target=tg, r=rt), buy=True)
             continue
 
         if db.now() - s["created"] > SIGNAL_TTL:
