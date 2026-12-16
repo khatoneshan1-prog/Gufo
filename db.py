@@ -225,7 +225,7 @@ async def viewers(sid) -> list[int]:
 async def closed_rows(days: int = 30, ver: int | None = None, src: str | None = None):
     """سیگنال‌های بسته‌شده (منقضی‌ِ بدون تارگت حساب نمی‌شود). ver/src اختیاری برای فیلتر."""
     return await pool.fetch(
-        """SELECT id, market, symbol, tf, side, status, hit_tp, entry, exit_price, src, ver,
+        """SELECT id, market, symbol, tf, side, status, hit_tp, entry, sl, tp1, tp2, tp3, exit_price, src, ver,
                   created, closed
            FROM gufo_signals
            WHERE status <> 'open' AND NOT (status = 'expired' AND hit_tp = 0)
@@ -307,8 +307,11 @@ async def report_24h():
                   (SELECT coalesce(sum(stars),0) FROM gufo_payments
                      WHERE NOT refunded AND created > now() - interval '1 day') AS stars,
                   (SELECT count(*) FROM gufo_signals
-                     WHERE created > now() - interval '1 day') AS opened,
-                  (SELECT count(*) FROM gufo_signals WHERE status='open') AS open_now""")
+                     WHERE src <> 'paper' AND created > now() - interval '1 day') AS opened,
+                  (SELECT count(*) FROM gufo_signals WHERE src <> 'paper' AND status='open') AS open_now,
+                  (SELECT count(*) FROM gufo_signals
+                     WHERE src = 'paper' AND created > now() - interval '1 day') AS paper_opened,
+                  (SELECT count(*) FROM gufo_signals WHERE src = 'paper' AND status='open') AS paper_open""")
 
 
 # ---------- backup ----------

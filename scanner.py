@@ -25,6 +25,7 @@ from data import market
 from data.context import get_context
 from strategy.lab import Ctx, det_tl
 from strategy.lab2 import det_brk
+from strategy.lab3 import det_flag
 from strategy.results import realized_r, rs_from_row
 from strategy.targets import structural_targets
 from strategy.signals import (DISCLAIMER, MARKET_FA, analyze, event_text, format_signal_block,
@@ -113,11 +114,11 @@ async def _update_mode(bot: Bot) -> bool:
     return paper
 
 
-# نسخه: (عنوان، آشکارساز، تارگت ساختاری؟) — همه هم‌جهت با روند تایم‌فریم بالاتر
+# نسخه: (عنوان، آشکارساز، تارگت ساختاری؟) — همه هم‌جهت با روند تایم‌فریم بالاتر.
+# نسخه‌های ۵ و ۶ (تارگت ساختاری) متوقف شدند: در بک‌تست بهتر از تارگت ثابت نبودند.
 PAPER = {3: ("ترند لاین + روند بالاتر", det_tl, False),
          4: ("شکست دانچین + روند بالاتر", det_brk, False),
-         5: ("ترند لاین + روند + تارگت ساختاری", det_tl, True),
-         6: ("شکست دانچین + روند + تارگت ساختاری", det_brk, True)}
+         7: ("پرچم + روند بالاتر", det_flag, False)}
 
 
 async def scan_v3(bot: Bot) -> int:

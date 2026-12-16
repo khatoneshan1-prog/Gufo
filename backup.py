@@ -54,15 +54,22 @@ async def send_report(bot: Bot):
         return
     r = await db.report_24h()
     rows = await db.closed_rows(1)
-    tot = merge(group(rows, lambda x: x["market"]).values())
-    text = (
-        f"📋 <b>گزارش ۲۴ ساعت اخیر</b>\n\n"
-        f"👥 کاربر جدید: {r['new_users']} (کل {r['users']})\n"
-        f"💎 VIP فعال: {r['vips']}\n"
-        f"💰 فروش: {r['sales']} مورد · {r['stars']} ⭐\n\n"
-        f"🔔 سیگنال جدید: {r['opened']} · باز الان: {r['open_now']}\n"
-        f"✅ بسته‌شده: {tot['total']} · برد {winrate(tot)}٪ · {tot['r']:+.1f}R"
-    )
+    from reports import PAPER_TITLES
+    main = merge(group([x for x in rows if x["src"] != "paper"], lambda x: x["market"]).values())
+    lines = [f"📋 <b>گزارش ۲۴ ساعت اخیر</b>\n",
+             f"👥 کاربر جدید: {r['new_users']} (کل {r['users']})",
+             f"💎 VIP فعال: {r['vips']}",
+             f"💰 فروش: {r['sales']} مورد · {r['stars']} ⭐\n",
+             "🦉 <b>شکار جغد (v2 · سیگنال اصلی)</b>",
+             f"🔔 جدید: {r['opened']} · باز: {r['open_now']}",
+             f"✅ بسته‌شده: {main['total']} · برد {winrate(main)}٪ · {main['r']:+.1f}R\n",
+             f"🧪 <b>آزمایشی (فقط ادمین)</b> · جدید {r['paper_opened']} · باز {r['paper_open']}"]
+    for ver, title in PAPER_TITLES.items():
+        pv = merge(group([x for x in rows if x["src"] == "paper" and x["ver"] == ver],
+                         lambda x: x["market"]).values())
+        if pv["total"]:
+            lines.append(f"▫️ {title}: {pv['total']} بسته · برد {winrate(pv)}٪ · {pv['r']:+.1f}R")
+    text = "\n".join(lines)
     for admin in config.ADMIN_IDS:
         try:
             await bot.send_message(admin, text)
