@@ -17,19 +17,20 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from .indicators import adx_last, atr, ema, macd, rsi, swing_levels
+from i18n import Bi, tr
 from .results import winrate
 
 GATE_FA = {
-    "htf": "روند تایم‌فریم بالاتر موافق نیست",
-    "regime": "جهت کلی بازار (BTC) خلاف این سمته",
-    "adx": "روند ضعیفه (بازار رنج)",
-    "pullback": "هنوز پولبک و کندل تأیید ورود کامل نشده",
-    "extended": "قیمت از میانگین دور شده؛ تعقیب قیمت نمی‌کنیم",
-    "rsi": "RSI خارج از محدوده‌ی مناسب ورود",
-    "wide": "حد ضرر منطقی پیدا نشد (نوسان زیاد)",
-    "room": "تا حمایت/مقاومت بعدی جای کافی نیست",
-    "score": "امتیاز به حد نصاب نرسیده",
-    "spot": "در اسپات فقط سیگنال خرید داریم",
+    "htf": Bi("روند تایم‌فریم بالاتر موافق نیست", "Higher-timeframe trend disagrees"),
+    "regime": Bi("جهت کلی بازار (BTC) خلاف این سمته", "Overall market (BTC) direction is against this side"),
+    "adx": Bi("روند ضعیفه (بازار رنج)", "Weak trend (ranging market)"),
+    "pullback": Bi("هنوز پولبک و کندل تأیید ورود کامل نشده", "Pullback and entry confirmation not complete yet"),
+    "extended": Bi("قیمت از میانگین دور شده؛ تعقیب قیمت نمی‌کنیم", "Price is extended from the average; we don't chase"),
+    "rsi": Bi("RSI خارج از محدوده‌ی مناسب ورود", "RSI is outside the good entry range"),
+    "wide": Bi("حد ضرر منطقی پیدا نشد (نوسان زیاد)", "No sensible stop found (high volatility)"),
+    "room": Bi("تا حمایت/مقاومت بعدی جای کافی نیست", "Not enough room to the next support/resistance"),
+    "score": Bi("امتیاز به حد نصاب نرسیده", "Score below the threshold"),
+    "spot": Bi("در اسپات فقط سیگنال خرید داریم", "Spot only gets buy signals"),
 }
 
 
@@ -150,39 +151,39 @@ def analyze(candles: list[dict], market: str, symbol: str, tf: str,
     rl, rs = [], []
 
     if price > e200:
-        L += 25; rl.append("قیمت بالای EMA200 (روند کلی صعودی)")
+        L += 25; rl.append(Bi("قیمت بالای EMA200 (روند کلی صعودی)", "Price above EMA200 (overall uptrend)"))
     else:
-        S += 25; rs.append("قیمت زیر EMA200 (روند کلی نزولی)")
+        S += 25; rs.append(Bi("قیمت زیر EMA200 (روند کلی نزولی)", "Price below EMA200 (overall downtrend)"))
 
     if e20 > e50:
-        L += 20; rl.append("EMA20 بالای EMA50")
+        L += 20; rl.append(Bi("EMA20 بالای EMA50", "EMA20 above EMA50"))
     else:
-        S += 20; rs.append("EMA20 زیر EMA50")
+        S += 20; rs.append(Bi("EMA20 زیر EMA50", "EMA20 below EMA50"))
 
     if h_now > 0 and h_now > h_prev:
-        L += 20; rl.append("مومنتوم MACD مثبت و رو به افزایش")
+        L += 20; rl.append(Bi("مومنتوم MACD مثبت و رو به افزایش", "Positive and rising MACD momentum"))
     elif h_now < 0 and h_now < h_prev:
-        S += 20; rs.append("مومنتوم MACD منفی و رو به کاهش")
+        S += 20; rs.append(Bi("مومنتوم MACD منفی و رو به کاهش", "Negative and falling MACD momentum"))
     elif h_now > 0:
         L += 10
     else:
         S += 10
 
     if 45 <= r <= 68:
-        L += 15; rl.append(f"RSI سالم ({r:.0f})")
+        L += 15; rl.append(Bi(f"RSI سالم ({r:.0f})", f"Healthy RSI ({r:.0f})"))
     elif 32 <= r <= 55:
-        S += 15; rs.append(f"RSI سالم برای فروش ({r:.0f})")
+        S += 15; rs.append(Bi(f"RSI سالم برای فروش ({r:.0f})", f"Healthy RSI for selling ({r:.0f})"))
     if r > 75:
-        L -= 15; rl.append(f"⚠️ RSI اشباع خرید ({r:.0f})")
+        L -= 15; rl.append(Bi(f"⚠️ RSI اشباع خرید ({r:.0f})", f"⚠️ RSI overbought ({r:.0f})"))
     if r < 25:
-        S -= 15; rs.append(f"⚠️ RSI اشباع فروش ({r:.0f})")
+        S -= 15; rs.append(Bi(f"⚠️ RSI اشباع فروش ({r:.0f})", f"⚠️ RSI oversold ({r:.0f})"))
 
     avg_vol = sum(vols[-21:-1]) / 20 if market != "forex" else 0
     if avg_vol and last["v"] > avg_vol * 1.2:
         if last["c"] > last["o"]:
-            L += 10; rl.append("حجم خرید بالاتر از میانگین")
+            L += 10; rl.append(Bi("حجم خرید بالاتر از میانگین", "Buy volume above average"))
         else:
-            S += 10; rs.append("حجم فروش بالاتر از میانگین")
+            S += 10; rs.append(Bi("حجم فروش بالاتر از میانگین", "Sell volume above average"))
     elif market == "forex":
         # فارکس حجم واقعی ندارد؛ امتیاز را به کندل آخر می‌دهیم
         if last["c"] > last["o"]:
@@ -198,11 +199,11 @@ def analyze(candles: list[dict], market: str, symbol: str, tf: str,
     L, S = max(0, min(L, 100)), max(0, min(S, 100))
 
     if price > e200 and e20 > e50:
-        trend = "صعودی 📈"
+        trend = Bi("صعودی 📈", "Up 📈")
     elif price < e200 and e20 < e50:
-        trend = "نزولی 📉"
+        trend = Bi("نزولی 📉", "Down 📉")
     else:
-        trend = "رنج / نامشخص ↔️"
+        trend = Bi("رنج / نامشخص ↔️", "Ranging / unclear ↔️")
 
     an = Analysis(market, symbol, tf, price, trend, r, L, S, sup, res, rl, rs)
 
@@ -226,10 +227,27 @@ def analyze(candles: list[dict], market: str, symbol: str, tf: str,
 # ---------------- قالب پیام ----------------
 from ui import LRM, RLM, SEP, bar, card, fmt, head, ltr, page, price, r_str, rtl  # noqa: E402,F401
 
-MARKET_FA = {"spot": "اسپات", "futures": "فیوچرز", "forex": "فارکس"}
-SIDE_FA = {"LONG": "🟢 LONG (خرید)", "SHORT": "🔴 SHORT (فروش)"}
-SIDE_SHORT = {"LONG": "🟢 LONG", "SHORT": "🔴 SHORT"}
-DISCLAIMER = "<i>⚠️ توصیه مالی نیست؛ مدیریت سرمایه با خودتان.</i>"
+class _Lazy:
+    """دیکشنری دوزبانه: d[key] بر اساس زبان فعلی برمی‌گرداند."""
+    def __init__(self, d):
+        self.d = d
+
+    def __getitem__(self, k):
+        fa, en = self.d[k]
+        return tr(fa, en)
+
+    def get(self, k, default=None):
+        return self[k] if k in self.d else default
+
+
+MARKET_FA = _Lazy({"spot": ("اسپات", "Spot"), "futures": ("فیوچرز", "Futures"), "forex": ("فارکس", "Forex")})
+SIDE_FA = _Lazy({"LONG": ("🟢 LONG (خرید)", "🟢 LONG (buy)"), "SHORT": ("🔴 SHORT (فروش)", "🔴 SHORT (sell)")})
+SIDE_SHORT = _Lazy({"LONG": ("🟢 LONG", "🟢 LONG"), "SHORT": ("🔴 SHORT", "🔴 SHORT")})
+
+
+def disclaimer() -> str:
+    return tr("<i>⚠️ توصیه مالی نیست؛ مدیریت سرمایه با خودتان.</i>",
+              "<i>⚠️ Not financial advice; manage your own risk.</i>")
 
 
 def sym_name(market: str, symbol: str) -> str:
@@ -237,25 +255,29 @@ def sym_name(market: str, symbol: str) -> str:
 
 
 def sum_line(s: dict) -> str:
-    return f"{s['total']} سیگنال · برد {ltr(str(winrate(s)) + '%')} · {r_str(s['r'])}"
+    return tr(f"{s['total']} سیگنال · برد {ltr(str(winrate(s)) + '%')} · {r_str(s['r'])}",
+              f"{s['total']} signals · win rate {ltr(str(winrate(s)) + '%')} · {r_str(s['r'])}")
 
 
 def stat_line(stats: dict, mk: str, days: int = 30) -> str:
     """یک خط وین‌ریت بازار برای زیر تحلیل‌ها و پیام سیگنال‌ها."""
     s = stats.get(mk)
     if not s or not s["total"]:
-        return f"📊 آمار {MARKET_FA[mk]}: هنوز سیگنال بسته‌شده‌ای نداریم"
-    note = " (نمونه‌ی کم)" if s["total"] < 20 else ""
-    return f"📊 <b>نتیجه {days} روزه {MARKET_FA[mk]}</b>\n{sum_line(s)}{note}"
+        return tr(f"📊 آمار {MARKET_FA[mk]}: هنوز سیگنال بسته‌شده‌ای نداریم",
+                  f"📊 {MARKET_FA[mk]} stats: no closed signals yet")
+    note = tr(" (نمونه‌ی کم)", " (small sample)") if s["total"] < 20 else ""
+    return tr(f"📊 <b>نتیجه {days} روزه {MARKET_FA[mk]}</b>\n{sum_line(s)}{note}",
+              f"📊 <b>{days}-day {MARKET_FA[mk]} results</b>\n{sum_line(s)}{note}")
 
 
 def age_text(created) -> str:
     mins = int((datetime.now(timezone.utc) - created).total_seconds() // 60)
     if mins < 60:
-        return f"{max(mins, 1)} دقیقه پیش"
+        n = max(mins, 1)
+        return tr(f"{n} دقیقه پیش", f"{n} min ago")
     if mins < 1440:
-        return f"{mins // 60} ساعت پیش"
-    return f"{mins // 1440} روز پیش"
+        return tr(f"{mins // 60} ساعت پیش", f"{mins // 60} h ago")
+    return tr(f"{mins // 1440} روز پیش", f"{mins // 1440} d ago")
 
 
 def sig_from_row(row) -> dict:
@@ -268,51 +290,64 @@ def sig_from_row(row) -> dict:
 
 def format_signal_block(sig: dict, market: str, sid: int | None = None,
                         age: str | None = None, locked: bool = False) -> str:
-    title = f"سیگنال{f' #{sid}' if sid else ''} · {SIDE_SHORT[sig['side']]}"
-    sub = f"💪 قدرت {sig['score']}/100  {bar(sig['score'])}" + (f"\n🕒 {age}" if age else "")
+    num = f" #{sid}" if sid else ""
+    title = tr(f"سیگنال{num} · {SIDE_SHORT[sig['side']]}", f"Signal{num} · {SIDE_SHORT[sig['side']]}")
+    sub = tr(f"💪 قدرت {sig['score']}/100  {bar(sig['score'])}", f"💪 Strength {sig['score']}/100  {bar(sig['score'])}") \
+        + (f"\n🕒 {age}" if age else "")
     lev = None
     if market == "futures" and sig.get("leverage"):
-        lev = f"⚙️ اهرم: حداکثر {ltr(str(sig['leverage']) + 'x')} (ایزوله)"
+        lev = tr(f"⚙️ اهرم: حداکثر {ltr(str(sig['leverage']) + 'x')} (ایزوله)",
+                 f"⚙️ Leverage: max {ltr(str(sig['leverage']) + 'x')} (isolated)")
     if locked:
-        rows = ["🎯 ورود  ▒▒▒▒▒▒", "🛑 استاپ  ▒▒▒▒▒▒", "✅ تارگت‌ها  ▒▒▒▒▒▒"]
+        rows = [tr("🎯 ورود  ▒▒▒▒▒▒", "🎯 Entry  ▒▒▒▒▒▒"), tr("🛑 استاپ  ▒▒▒▒▒▒", "🛑 Stop  ▒▒▒▒▒▒"),
+                tr("✅ تارگت‌ها  ▒▒▒▒▒▒", "✅ Targets  ▒▒▒▒▒▒")]
         if lev:
             rows.append(lev)
         return page(head("🚨", title, sub), card(rows),
-                    "🔒 <b>ورود، استاپ و تارگت‌ها فقط برای VIP</b>")
-    rows = [f"🎯 ورود:  {price(sig['entry'])}",
-            f"🛑 استاپ:  {price(sig['sl'])}  ({ltr('-' + format(sig['sl_pct'], '.2f') + '%')})",
+                    tr("🔒 <b>ورود، استاپ و تارگت‌ها فقط برای VIP</b>",
+                       "🔒 <b>Entry, stop and targets are VIP only</b>"))
+    rows = [tr(f"🎯 ورود:  {price(sig['entry'])}", f"🎯 Entry:  {price(sig['entry'])}"),
+            tr(f"🛑 استاپ:  {price(sig['sl'])}  ({ltr('-' + format(sig['sl_pct'], '.2f') + '%')})",
+               f"🛑 Stop:  {price(sig['sl'])}  ({ltr('-' + format(sig['sl_pct'], '.2f') + '%')})"),
             ""]
     rs = sig.get("rs") or (1, 2, 3)
     for i, t in enumerate(sig["tps"], 1):
-        rows.append(f"✅ تارگت {i}:  {price(t)}  ({ltr(f'+{rs[i - 1]:.1f}R')})")
+        rows.append(tr(f"✅ تارگت {i}:  {price(t)}  ({ltr(f'+{rs[i - 1]:.1f}R')})",
+                       f"✅ Target {i}:  {price(t)}  ({ltr(f'+{rs[i - 1]:.1f}R')})"))
     if lev:
         rows += ["", lev]
     return page(head("🚨", title, sub), card(rows),
-                "📌 بعد از تارگت ۱، استاپ را روی نقطه‌ی ورود بگذارید (ریسک‌فری).")
+                tr("📌 بعد از تارگت ۱، استاپ را روی نقطه‌ی ورود بگذارید (ریسک‌فری).",
+                   "📌 After target 1, move your stop to the entry (risk-free)."))
 
 
 def format_analysis(an: Analysis, locked: bool = False, stat_line: str | None = None,
-                    sid: int | None = None, age: str | None = None) -> str:
-    top = head("📊", f"{sym_name(an.market, an.symbol)}",
-               f"{MARKET_FA[an.market]} · تایم‌فریم {an.tf}")
-    rows = [f"💰 قیمت:  {price(an.price)}",
-            f"📈 روند:  {an.trend}   ·   RSI {ltr(f'{an.rsi:.0f}')}"]
+                    sid: int | None = None, age: str | None = None, exch: str | None = None) -> str:
+    sub = tr(f"{MARKET_FA[an.market]} · تایم‌فریم {an.tf}", f"{MARKET_FA[an.market]} · timeframe {an.tf}")
+    if exch:
+        sub += f" · {exch}"
+    top = head("📊", f"{sym_name(an.market, an.symbol)}", sub)
+    rows = [tr(f"💰 قیمت:  {price(an.price)}", f"💰 Price:  {price(an.price)}"),
+            tr(f"📈 روند:  {tr(an.trend)}   ·   RSI {ltr(f'{an.rsi:.0f}')}",
+               f"📈 Trend:  {tr(an.trend)}   ·   RSI {ltr(f'{an.rsi:.0f}')}")]
     if an.support:
-        rows.append(f"🟢 حمایت:  {price(an.support)}")
+        rows.append(tr(f"🟢 حمایت:  {price(an.support)}", f"🟢 Support:  {price(an.support)}"))
     if an.resistance:
-        rows.append(f"🔴 مقاومت:  {price(an.resistance)}")
-    scores = [f"🟢 خرید   {bar(an.long_score)}  <b>{an.long_score}</b>",
-              f"🔴 فروش   {bar(an.short_score)}  <b>{an.short_score}</b>"]
+        rows.append(tr(f"🔴 مقاومت:  {price(an.resistance)}", f"🔴 Resistance:  {price(an.resistance)}"))
+    scores = [tr(f"🟢 خرید   {bar(an.long_score)}  <b>{an.long_score}</b>",
+                 f"🟢 Buy   {bar(an.long_score)}  <b>{an.long_score}</b>"),
+              tr(f"🔴 فروش   {bar(an.short_score)}  <b>{an.short_score}</b>",
+                 f"🔴 Sell   {bar(an.short_score)}  <b>{an.short_score}</b>")]
     reasons = (an.reasons_long if an.long_score >= an.short_score else an.reasons_short)[:3]
-    why = "\n".join(f"✔️ {r}" for r in reasons)
+    why = "\n".join(f"✔️ {tr(r)}" for r in reasons)
     if an.signal:
         verdict = format_signal_block(an.signal, an.market, sid, age, locked)
     else:
-        reason = GATE_FA.get(an.blocked or "", "شرایط کامل نشده")
-        verdict = page("⏸ <b>فعلاً سیگنال ورود نیست</b>", f"❔ {reason}",
-                       "🧘 <i>صبر هم یه پوزیشنه.</i>")
-    blocks = [top, card(rows), "⚖️ <b>امتیاز بازار</b>\n" + "\n".join(scores), why, verdict, stat_line,
-              DISCLAIMER]
+        reason = tr(GATE_FA.get(an.blocked or "", Bi("شرایط کامل نشده", "Conditions not met")))
+        verdict = page(tr("⏸ <b>فعلاً سیگنال ورود نیست</b>", "⏸ <b>No entry signal for now</b>"),
+                       f"❔ {reason}", tr("🧘 <i>صبر هم یه پوزیشنه.</i>", "🧘 <i>Waiting is a position too.</i>"))
+    blocks = [top, card(rows), tr("⚖️ <b>امتیاز بازار</b>\n", "⚖️ <b>Market score</b>\n") + "\n".join(scores),
+              why, verdict, stat_line, disclaimer()]
     return page(*blocks)
 
 
@@ -320,8 +355,9 @@ def format_analysis(an: Analysis, locked: bool = False, stat_line: str | None = 
 def _event_card(tag: str, side: str, mk: str, entry: float, exit_p: float | None, r: float,
                 note: str | None = None) -> str:
     rows = [f"{tag} · {SIDE_SHORT[side]} · {MARKET_FA[mk]}",
-            f"ورود {price(entry)}" + (f"  ←  خروج {price(exit_p)}" if exit_p else ""),
-            f"📐 نتیجه:  <b>{r_str(r)}</b>"]
+            tr(f"ورود {price(entry)}", f"Entry {price(entry)}")
+            + ((tr("  ←  خروج ", "  ←  Exit ") + price(exit_p)) if exit_p else ""),
+            tr(f"📐 نتیجه:  <b>{r_str(r)}</b>", f"📐 Result:  <b>{r_str(r)}</b>")]
     if note:
         rows.append(note)
     return card(rows)
@@ -333,25 +369,29 @@ def event_text(kind: str, s, r: float, price_now: float, n: int = 0, free: bool 
     mk, side = s["market"], s["side"]
     nm = f"{sym_name(mk, s['symbol'])} #{s['id']}"
     if kind == "sl":
-        top = head("🛑", "حد ضرر خورد", nm)
+        top = head("🛑", tr("حد ضرر خورد", "Stop loss hit"), nm)
         body = _event_card(nm, side, mk, s["entry"], price_now, r)
-        tail = "💬 ضرر بخشی از بازیه؛ مدیریت سرمایه همین‌جا نجاتت می‌ده. نتایج، برد و باخت، شفاف ثبت می‌شه."
+        tail = tr("💬 ضرر بخشی از بازیه؛ مدیریت سرمایه همین‌جا نجاتت می‌ده. نتایج، برد و باخت، شفاف ثبت می‌شه.",
+                  "💬 Losses are part of the game; risk management saves you here. All results, wins and losses, are recorded transparently.")
     elif kind == "be":
-        top = head("⚪️", f"بعد از تارگت {n} ریسک‌فری بسته شد", nm)
+        top = head("⚪️", tr(f"بعد از تارگت {n} ریسک‌فری بسته شد", f"Closed risk-free after target {n}"), nm)
         body = _event_card(nm, side, mk, s["entry"], price_now, r)
-        tail = "🛡 سود بخشی گرفته شد و بقیه بدون ضرر بسته شد."
+        tail = tr("🛡 سود بخشی گرفته شد و بقیه بدون ضرر بسته شد.",
+                  "🛡 Partial profit was taken and the rest closed at breakeven.")
     elif kind == "tp3":
-        top = head("🏆", "هر ۳ تارگت خورد!", nm)
+        top = head("🏆", tr("هر ۳ تارگت خورد!", "All 3 targets hit!"), nm)
         body = _event_card(nm, side, mk, s["entry"], price_now, r)
-        tail = "🎉 سیگنال کامل بسته شد."
+        tail = tr("🎉 سیگنال کامل بسته شد.", "🎉 Signal fully closed.")
     else:
-        top = head("✅", f"تارگت {n} خورد", nm)
-        rows = [f"{nm} · {SIDE_SHORT[side]}", f"🎯 تارگت {n}:  {price(target)}",
-                f"📐 سود این تارگت:  <b>{r_str(r if r else float(n))}</b>"]
+        top = head("✅", tr(f"تارگت {n} خورد", f"Target {n} hit"), nm)
+        rows = [f"{nm} · {SIDE_SHORT[side]}", tr(f"🎯 تارگت {n}:  {price(target)}", f"🎯 Target {n}:  {price(target)}"),
+                tr(f"📐 سود این تارگت:  <b>{r_str(r if r else float(n))}</b>",
+                   f"📐 Profit at this target:  <b>{r_str(r if r else float(n))}</b>")]
         body = card(rows)
-        tail = "📌 استاپ را بیارید روی نقطه‌ی ورود (ریسک‌فری)."
+        tail = tr("📌 استاپ را بیارید روی نقطه‌ی ورود (ریسک‌فری).", "📌 Move your stop to entry (risk-free).")
     if free:
         if kind in ("tp", "tp3"):
-            tail += "\n🔒 ورود و استاپ برات قفل بود؛ با VIP از اول همراهش باش."
-        top = top.replace(nm, f"سیگنالی که دیده بودی · {nm}")
+            tail += "\n" + tr("🔒 ورود و استاپ برات قفل بود؛ با VIP از اول همراهش باش.",
+                              "🔒 Entry and stop were locked for you; go VIP to follow from the start.")
+        top = top.replace(nm, tr(f"سیگنالی که دیده بودی · {nm}", f"The signal you viewed · {nm}"))
     return page(top, body, tail)

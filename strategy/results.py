@@ -76,12 +76,13 @@ def winrate(s: dict) -> int:
 
 
 def result_label(status: str, hit: int) -> tuple[str, str]:
+    from i18n import tr
     if status == "tp3":
-        return "🏆", "هر ۳ تارگت"
+        return "🏆", tr("هر ۳ تارگت", "All 3 targets")
     if status == "sl":
-        return "🛑", "حد ضرر"
+        return "🛑", tr("حد ضرر", "Stop loss")
     if status == "be":
-        return "✅", f"تارگت {hit} و ریسک‌فری"
+        return "✅", tr(f"تارگت {hit} و ریسک‌فری", f"Target {hit}, risk-free")
     if hit:
-        return "✅", f"تارگت {hit} و منقضی"
-    return "⏳", "منقضی"
+        return "✅", tr(f"تارگت {hit} و منقضی", f"Target {hit}, expired")
+    return "⏳", tr("منقضی", "Expired")

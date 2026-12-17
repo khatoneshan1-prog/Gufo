@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS gufo_signals (
     closed   TIMESTAMPTZ
 );
 -- true: سیگنال اسکنر که برای همه VIPها ارسال شده | false: از تحلیل دستی کاربر ساخته شده
+ALTER TABLE gufo_users ADD COLUMN IF NOT EXISTS lang TEXT;
 ALTER TABLE gufo_signals ADD COLUMN IF NOT EXISTS broadcast BOOLEAN DEFAULT TRUE;
 -- src: منشأ سیگنال (scan = اسکنر، manual = تحلیل دستی) · ver: نسخه‌ی استراتژی · exit_price: قیمت بسته شدن
 ALTER TABLE gufo_signals ADD COLUMN IF NOT EXISTS src TEXT;
@@ -142,6 +143,21 @@ async def vip_user_ids() -> list[int]:
     rows = await pool.fetch(
         "SELECT id FROM gufo_users WHERE vip_until > now() AND NOT blocked")
     return list({r["id"] for r in rows} | set(config.ADMIN_IDS))
+
+
+async def get_lang(uid: int) -> str | None:
+    return await pool.fetchval("SELECT lang FROM gufo_users WHERE id=$1", uid)
+
+
+async def set_lang(uid: int, lang: str):
+    await pool.execute("UPDATE gufo_users SET lang=$2 WHERE id=$1", uid, lang)
+
+
+async def langs_of(ids) -> dict[int, str]:
+    """زبان هر کاربر (پیش‌فرض fa)."""
+    rows = await pool.fetch("SELECT id, lang FROM gufo_users WHERE id = ANY($1::bigint[])", list(ids))
+    out = {r["id"]: r["lang"] or "fa" for r in rows}
+    return {i: out.get(i, "fa") for i in ids}
 
 
 async def all_user_ids() -> list[int]:

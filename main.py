@@ -10,6 +10,7 @@ import alerts
 import backup
 import config
 import db
+import lang_mw
 import scanner
 from data import market
 from handlers import admin, payment, tools, user
@@ -23,6 +24,9 @@ async def main():
     await db.init()
     bot = Bot(config.BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher()
+    dp.message.outer_middleware(lang_mw.middleware)
+    dp.callback_query.outer_middleware(lang_mw.middleware)
+    dp.pre_checkout_query.outer_middleware(lang_mw.middleware)
     dp.include_routers(admin.router, payment.router, user.router, tools.router)
 
     await bot.set_my_commands([

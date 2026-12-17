@@ -5,6 +5,8 @@ import logging
 from aiogram import Bot
 
 import db
+import i18n
+from i18n import tr
 from data import market
 from ui import card, head, page, price
 
@@ -28,9 +30,12 @@ async def check_once(bot: Bot) -> int:
             await db.fire_alert(a["id"])
             fired += 1
             try:
-                await bot.send_message(a["user_id"], page(
-                    head("🔔", "هشدار قیمت", f"{sym}/USDT"),
-                    card([f"🎯 هدف: {price(a['target'])}", f"💰 قیمت الان: {price(p)}"])))
+                lang = (await db.langs_of([a["user_id"]]))[a["user_id"]]
+                with i18n.with_lang(lang):
+                    text = page(head("🔔", tr("هشدار قیمت", "Price alert"), f"{sym}/USDT"),
+                                card([tr(f"🎯 هدف: {price(a['target'])}", f"🎯 Target: {price(a['target'])}"),
+                                      tr(f"💰 قیمت الان: {price(p)}", f"💰 Price now: {price(p)}")]))
+                await bot.send_message(a["user_id"], text)
             except Exception as e:  # noqa: BLE001
                 log.warning("alert send %s: %s", a["user_id"], e)
     return fired

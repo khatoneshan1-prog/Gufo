@@ -4,10 +4,15 @@
 نمایش داده می‌شوند (مثلاً «1.0-» به‌جای «-1.0»). برای همین هر قطعه‌ی عددی با LRM و هر خط با RLM
 شروع/محافظت می‌شود.
 """
+from i18n import is_en
 
 LRM = "‎"      # شروع/پایان قطعه‌ی چپ‌به‌راست (عدد، نماد)
 RLM = "‏"      # شروع خط راست‌به‌چپ
 SEP = "━━━━━━━━━━━━━━━"
+
+
+def _rlm() -> str:
+    return "" if is_en() else RLM
 
 
 def ltr(text) -> str:
@@ -44,7 +49,7 @@ def bar(score: float, n: int = 10) -> str:
 
 def rtl(text: str) -> str:
     """هر خط را با RLM شروع می‌کند تا حتی خط‌هایی که با نماد انگلیسی شروع می‌شوند راست‌چین بمانند."""
-    return "\n".join((RLM + line) if line.strip() else line for line in text.split("\n"))
+    return "\n".join((_rlm() + line) if line.strip() else line for line in text.split("\n"))
 
 
 def card(lines: list[str]) -> str:
@@ -53,9 +58,9 @@ def card(lines: list[str]) -> str:
 
 
 def head(emoji: str, title: str, sub: str | None = None) -> str:
-    out = f"{RLM}{emoji} <b>{title}</b>"
+    out = f"{_rlm()}{emoji} <b>{title}</b>"
     if sub:
-        out += f"\n{RLM}{sub}"
+        out += f"\n{_rlm()}{sub}"
     return out + f"\n{SEP}"
 
 

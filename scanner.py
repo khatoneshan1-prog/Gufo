@@ -21,6 +21,7 @@ from aiogram.exceptions import TelegramForbiddenError
 import config
 import db
 import keyboards as K
+import i18n
 from data import market
 from data.context import get_context
 from strategy.lab import Ctx, det_tl
@@ -28,7 +29,7 @@ from strategy.lab2 import det_brk
 from strategy.lab3 import det_flag
 from strategy.results import realized_r, rs_from_row
 from strategy.targets import structural_targets
-from strategy.signals import (DISCLAIMER, MARKET_FA, analyze, event_text, format_signal_block,
+from strategy.signals import (MARKET_FA, disclaimer, analyze, event_text, format_signal_block,
                               sig_from_row, stat_line, sym_name)
 from ui import head, page
 
@@ -51,36 +52,60 @@ async def _send(bot: Bot, uid, text: str, markup=None) -> bool:
     return False
 
 
-async def _send_vips(bot: Bot, text: str) -> set[int]:
-    """برای همه‌ی VIPها (و ادمین‌ها) و کانال؛ مجموعه‌ی دریافت‌کننده‌ها را برمی‌گرداند."""
+def _render(build, lang: str, cache: dict) -> str:
+    """build: متن آماده یا تابعی که در زبان فعلی متن می‌سازد؛ برای هر زبان یک بار ساخته می‌شود."""
+    if not callable(build):
+        return build
+    if lang not in cache:
+        with i18n.with_lang(lang):
+            cache[lang] = build()
+    return cache[lang]
+
+
+async def _send_vips(bot: Bot, build) -> set[int]:
+    """برای همه‌ی VIPها (و ادمین‌ها) به زبان خودشان و کانال؛ مجموعه‌ی دریافت‌کننده‌ها را برمی‌گرداند."""
     ids = await db.vip_user_ids()
+    langs = await db.langs_of(ids)
+    cache: dict = {}
     if config.SIGNAL_CHANNEL_ID:
-        await _send(bot, config.SIGNAL_CHANNEL_ID, text)
+        await _send(bot, config.SIGNAL_CHANNEL_ID, _render(build, "fa", cache))
     for uid in ids:
-        await _send(bot, uid, text)
+        await _send(bot, uid, _render(build, langs.get(uid, "fa"), cache))
         await asyncio.sleep(0.05)
     return set(ids)
 
 
-async def _event(bot: Bot, s, vip_text: str, free_text: str, buy: bool):
+async def _event(bot: Bot, s, vip_build, free_build, buy: bool):
     """خبر یک رویداد سیگنال: VIPها (اگر سیگنال ارسال‌شده است) + همه‌ی کسانی که در تحلیل دیده‌اند."""
     if s["src"] == "paper":                      # v3 آزمایشی: فقط برای ادمین‌ها
-        await _notify_admins(bot, "🧪 <b>آزمایشی</b>\n" + vip_text)
+        await _notify_admins(bot, "🧪 <b>آزمایشی</b>\n" + _render(vip_build, "fa", {}))
         return
     sent: set[int] = set()
     if s["broadcast"]:
-        sent = await _send_vips(bot, vip_text)
+        sent = await _send_vips(bot, vip_build)
     viewers = [u for u in await db.viewers(s["id"]) if u not in sent]
     if not viewers:
         return
     vips = set(await db.vip_user_ids())
-    free_text = free_text + "\n\n" + stat_line(await db.stats(30), s["market"])
+    stats = await db.stats(30)
+    langs = await db.langs_of(viewers)
+    vc, fc = {}, {}
+
+    def free_full():
+        return free_build() + "\n\n" + stat_line(stats, s["market"])
+
     for uid in viewers:
+        lang = langs.get(uid, "fa")
         if uid in vips:
-            await _send(bot, uid, vip_text)
+            await _send(bot, uid, _render(vip_build, lang, vc))
         else:
-            await _send(bot, uid, free_text, K.free_event(buy))
+            await _send(bot, uid, _render(free_full, lang, fc), K_free(lang, buy))
         await asyncio.sleep(0.05)
+
+
+def K_free(lang: str, buy: bool):
+    with i18n.with_lang(lang):
+        return K.free_event(buy)
 
 
 async def _notify_admins(bot: Bot, text: str):
@@ -199,8 +224,10 @@ async def scan_once(bot: Bot, include_forex: bool) -> int:
             new += 1
             if paper:
                 continue
-            text = page(head("🦉💎", "شکار جغد", f"{sym_name(mk, sym)} · {MARKET_FA[mk]} · {tf}"),
-                        format_signal_block(sig, mk, sid), stat_line(stats, mk), DISCLAIMER)
+            def text(mk=mk, sym=sym, sig=sig, sid=sid):
+                return page(head("🦉💎", i18n.tr("شکار جغد", "Owl Hunt"),
+                                 f"{sym_name(mk, sym)} · {MARKET_FA[mk]} · {tf}"),
+                            format_signal_block(sig, mk, sid), stat_line(stats, mk), disclaimer())
             await _send_vips(bot, text)
         except Exception as e:  # noqa: BLE001
             log.warning("scan %s %s: %s", mk, sym, e)
@@ -228,11 +255,11 @@ async def track_once(bot: Bot, include_forex: bool):
         # بعد از تارگت ۱ استاپ روی نقطه ورود است
         stop = s["entry"] if hit >= 1 else s["sl"]
         def ev(kind, **kw):
-            return event_text(kind, s, kw.get("r", 0.0), p, kw.get("n", 0), target=kw.get("target"))
+            return lambda: event_text(kind, s, kw.get("r", 0.0), p, kw.get("n", 0), target=kw.get("target"))
 
         def evf(kind, **kw):
-            return event_text(kind, s, kw.get("r", 0.0), p, kw.get("n", 0), free=True,
-                              target=kw.get("target"))
+            return lambda: event_text(kind, s, kw.get("r", 0.0), p, kw.get("n", 0), free=True,
+                                      target=kw.get("target"))
 
         stopped = p <= stop if long_ else p >= stop
         if stopped:

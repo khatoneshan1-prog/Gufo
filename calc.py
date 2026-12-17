@@ -1,17 +1,19 @@
 """ماشین‌حساب ریسک و حجم پوزیشن (محاسبه‌ی خالص، بدون وابستگی به ربات)."""
 import math
 
+from i18n import tr
+
 FEE = 0.0006                  # کارمزد تقریبی هر طرف (فیوچرز)
 LIQ_BUFFER = 0.8              # استاپ باید قبل از ۸۰٪ فاصله‌ی لیکویید بخورد
 
 
 def position(balance: float, risk_pct: float, entry: float, stop: float, fee: float = FEE) -> dict:
     if balance <= 0 or entry <= 0 or stop <= 0:
-        raise ValueError("مقدارها باید مثبت باشن")
+        raise ValueError(tr("مقدارها باید مثبت باشن", "Values must be positive"))
     if not 0 < risk_pct <= 100:
-        raise ValueError("درصد ریسک باید بین ۰ و ۱۰۰ باشه")
+        raise ValueError(tr("درصد ریسک باید بین ۰ و ۱۰۰ باشه", "Risk % must be between 0 and 100"))
     if entry == stop:
-        raise ValueError("قیمت ورود و استاپ نباید برابر باشن")
+        raise ValueError(tr("قیمت ورود و استاپ نباید برابر باشن", "Entry and stop must differ"))
     long_ = stop < entry
     dist = abs(entry - stop)
     stop_pct = dist / entry * 100

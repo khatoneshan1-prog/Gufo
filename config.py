@@ -18,9 +18,9 @@ SIGNAL_CHANNEL_ID = os.getenv("SIGNAL_CHANNEL_ID", "")  # اختیاری: کان
 
 # ---- قیمت اشتراک‌ها به استارز (XTR) ----
 PLANS = {
-    "week":  {"title": "VIP یک هفته",  "days": 7,  "stars": int(os.getenv("PRICE_WEEK", "150"))},
-    "month": {"title": "VIP یک ماه",   "days": 30, "stars": int(os.getenv("PRICE_MONTH", "500"))},
-    "season": {"title": "VIP سه ماه",  "days": 90, "stars": int(os.getenv("PRICE_SEASON", "1200"))},
+    "week":  {"title": "VIP یک هفته", "title_en": "VIP 1 week",  "days": 7,  "stars": int(os.getenv("PRICE_WEEK", "150"))},
+    "month": {"title": "VIP یک ماه", "title_en": "VIP 1 month",   "days": 30, "stars": int(os.getenv("PRICE_MONTH", "500"))},
+    "season": {"title": "VIP سه ماه", "title_en": "VIP 3 months",  "days": 90, "stars": int(os.getenv("PRICE_SEASON", "1200"))},
 }
 
 # تعداد تحلیل رایگان در روز برای کاربر عادی
