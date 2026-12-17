@@ -114,7 +114,13 @@ async def scan_now(m: Message, bot: Bot):
     from scanner import scan_once
     await m.answer("⏳ اسکن دستی شروع شد...")
     n = await scan_once(bot, include_forex=True)
-    await m.answer(f"✅ اسکن تمام شد. سیگنال جدید: {n}")
+    from scanner import STATE
+    from strategy.signals import GATE_FA
+    gates = sorted(STATE.get("gates", {}).items(), key=lambda kv: -kv[1])
+    why = "\n".join(f"▫️ {GATE_FA.get(k, 'شرایط کامل نشده')}: {v} نماد" for k, v in gates)
+    mode = "⏸ حالت آزمایشی (به VIPها نمی‌رود)" if STATE.get("paper") else "▶️ ارسال به VIPها فعاله"
+    await m.answer(f"✅ اسکن تمام شد. سیگنال جدید: {n}\n{mode}\n\n"
+                   f"🔍 <b>چرا بقیه‌ی نمادها سیگنال نگرفتن</b>\n{why or '—'}")
 
 
 @router.message(Command("backup"))

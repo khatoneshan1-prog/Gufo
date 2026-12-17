@@ -36,7 +36,7 @@ log = logging.getLogger("scanner")
 SIGNAL_TTL = timedelta(days=7)        # سیگنال بعد از ۷ روز بدون نتیجه منقضی می‌شود
 FOREX_EVERY = 4                       # فارکس هر ۴ دور اسکن (محدودیت API رایگان)
 
-STATE = {"last_scan": None, "paper": None, "paper_reason": ""}
+STATE = {"last_scan": None, "paper": None, "paper_reason": "", "gates": {}}
 
 
 async def _send(bot: Bot, uid, text: str, markup=None) -> bool:
@@ -161,6 +161,7 @@ async def scan_once(bot: Bot, include_forex: bool) -> int:
     if include_forex and config.TWELVEDATA_KEY:
         jobs += [("forex", p) for p in config.FOREX_PAIRS]
     new = 0
+    gates: dict[str, int] = {}
     tf = config.SCAN_TIMEFRAME
     for mk, sym in jobs:
         try:
@@ -170,6 +171,7 @@ async def scan_once(bot: Bot, include_forex: bool) -> int:
             an = analyze(candles[:-1], mk, sym, tf, config.MIN_SCORE,
                          htf=ctx["htf"], regime=ctx["regime"])      # فقط کندل‌های بسته‌شده
             if not an.signal:
+                gates[an.blocked or "other"] = gates.get(an.blocked or "other", 0) + 1
                 continue
             side = an.signal["side"]
             same = next((r for r in open_rows if r["tf"] == tf and r["side"] == side), None)
@@ -203,6 +205,7 @@ async def scan_once(bot: Bot, include_forex: bool) -> int:
         except Exception as e:  # noqa: BLE001
             log.warning("scan %s %s: %s", mk, sym, e)
         await asyncio.sleep(8 if mk == "forex" else 0.3)   # Twelve Data: ۸ درخواست در دقیقه
+    STATE["gates"] = gates
     if config.V3_PAPER:
         await scan_v3(bot)
     STATE["last_scan"] = db.now()
