@@ -18,6 +18,11 @@ def lang_picker():
                 B(text="🇬🇧 English", callback_data="lang:en")]])
 
 
+def exch_picker():
+    names = config.EXCH_NAMES
+    return kb([[B(text=f"🏦 {names.get(e, e)}", callback_data=f"exch:{e}") for e in config.EXCHANGES]])
+
+
 def main_menu(vip: bool):
     return kb([
         [B(text=tr("💎🦉 شکار جغد", "💎🦉 Owl Hunt"), callback_data="owl")],
@@ -102,7 +107,8 @@ def account(vip: bool):
     rows = []
     if not vip:
         rows.append([B(text=tr("💎 خرید VIP", "💎 Get VIP"), callback_data="vip")])
-    rows.append([B(text=tr("🌐 زبان / Language", "🌐 Language / زبان"), callback_data="chlang")])
+    rows.append([B(text=tr("🌐 زبان / Language", "🌐 Language / زبان"), callback_data="chlang"),
+                 B(text=tr("🏦 صرافی", "🏦 Exchange"), callback_data="chexch")])
     rows.append([B(text=tr("📚 روش تحلیل", "📚 Method"), callback_data="method"),
                  B(text=tr("🏠 منو", "🏠 Menu"), callback_data="home")])
     return kb(rows)

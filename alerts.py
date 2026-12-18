@@ -15,17 +15,18 @@ log = logging.getLogger("alerts")
 
 async def check_once(bot: Bot) -> int:
     rows = await db.active_alerts()
-    prices: dict[str, float] = {}
+    prices: dict[tuple, float] = {}
     fired = 0
     for a in rows:
         sym = a["symbol"]
+        ex = a.get("exch") or "toobit"
         try:
-            if sym not in prices:
-                prices[sym] = await market.price("spot", sym)
+            if (ex, sym) not in prices:
+                prices[(ex, sym)] = await market.price("spot", sym, ex=ex)
         except Exception as e:  # noqa: BLE001
             log.warning("price %s: %s", sym, e)
             continue
-        p = prices[sym]
+        p = prices[(ex, sym)]
         if (p >= a["target"]) if a["direction"] == "above" else (p <= a["target"]):
             await db.fire_alert(a["id"])
             fired += 1

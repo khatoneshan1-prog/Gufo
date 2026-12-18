@@ -47,9 +47,38 @@ async def set_lang(cb: CallbackQuery):
     await db.upsert_user(cb.from_user.id, cb.from_user.username, cb.from_user.full_name)
     await lang_mw.set_(cb.from_user.id, lang)
     use(lang)
+    if not await lang_mw.has_exch(cb.from_user.id):      # اولین بار: صرافی هم انتخاب شود
+        await edit(cb, texts.exch_pick(), K.exch_picker())
+        return await cb.answer("✅")
     vip = await db.is_vip(cb.from_user.id)
     await edit(cb, texts.welcome(cb.from_user.first_name), K.main_menu(vip))
     await cb.answer("✅")
+
+
+def exch_name(ex: str) -> str:
+    return config.EXCH_NAMES.get(ex, ex)
+
+
+async def _after_setup(cb: CallbackQuery):
+    vip = await db.is_vip(cb.from_user.id)
+    await edit(cb, texts.welcome(cb.from_user.first_name), K.main_menu(vip))
+
+
+@router.callback_query(F.data.startswith("exch:"))
+async def set_exch(cb: CallbackQuery):
+    ex = cb.data.split(":")[1]
+    if ex not in config.EXCHANGES:
+        return await cb.answer()
+    await db.upsert_user(cb.from_user.id, cb.from_user.username, cb.from_user.full_name)
+    await lang_mw.set_exch(cb.from_user.id, ex)
+    await _after_setup(cb)
+    await cb.answer(tr(f"✅ صرافی: {exch_name(ex)}", f"✅ Exchange: {exch_name(ex)}"))
+
+
+@router.callback_query(F.data == "chexch")
+async def chexch(cb: CallbackQuery):
+    await edit(cb, texts.exch_pick(exch_name(await lang_mw.get_exch(cb.from_user.id))), K.exch_picker())
+    await cb.answer()
 
 
 @router.callback_query(F.data == "chlang")
@@ -82,7 +111,7 @@ async def owl(cb: CallbackQuery):
         text += "\n\n" + texts.owl_on(scan)
     else:
         text += "\n\n" + texts.owl_lock()
-        total = merge((await db.stats(30)).values())
+        total = merge((await db.stats(30, await lang_mw.get_exch(cb.from_user.id))).values())
         if total["total"]:
             text += "\n\n" + page(tr("📊 <b>نتیجه ۳۰ روز اخیر</b>\n", "📊 <b>Last 30 days</b>\n") + sum_line(total))
     await edit(cb, text, K.owl_menu(vip, cb.from_user.id in config.ADMIN_IDS))
@@ -94,7 +123,7 @@ async def active(cb: CallbackQuery):
     if not await db.is_vip(cb.from_user.id):
         await edit(cb, texts.owl_lock(), K.buy_vip())
         return await cb.answer()
-    rows = await db.open_signals()
+    rows = await db.open_signals(await lang_mw.get_exch(cb.from_user.id))
     if not rows:
         await edit(cb, page(head("🔔", tr("سیگنال باز نداریم", "No open signals")), tr("جغد داره می‌پاد 🦉", "The owl is watching 🦉")), K.back_owl())
         return await cb.answer()
@@ -112,7 +141,8 @@ async def active(cb: CallbackQuery):
 
 @router.callback_query(F.data == "stats")
 async def stats(cb: CallbackQuery):
-    rows = await db.closed_rows(30, ver=config.STRATEGY_VER)
+    ex = await lang_mw.get_exch(cb.from_user.id)
+    rows = await db.closed_rows(30, ver=config.STRATEGY_VER, exch=ex)
     if not rows:
         await edit(cb, page(head("📊", tr("آمار و نتایج", "Stats & results")),
                             tr("هنوز سیگنال بسته‌شده‌ای نداریم. نتایج به‌محض بسته شدن اینجا میاد، چه برد چه باخت.",
@@ -127,7 +157,8 @@ async def stats(cb: CallbackQuery):
     top = sorted(by_s.items(), key=lambda kv: (-kv[1]["total"], -kv[1]["r"]))[:8]
     coins = [f"▫️ {sym_name(mk, sym)}: {sum_line(x)}" for (mk, sym), x in top]
     await edit(cb, page(head("📊", tr("آمار و نتایج", "Stats & results"),
-                             tr("۳۰ روز اخیر · همه‌ی سیگنال‌ها، برد و باخت", "Last 30 days · all signals, wins and losses")),
+                             tr(f"{exch_name(ex)} · ۳۰ روز اخیر · همه‌ی سیگنال‌ها، برد و باخت",
+                                f"{exch_name(ex)} · last 30 days · all signals, wins and losses")),
                         card(mk_rows + [tr(f"🧮 <b>جمع کل</b>\n{sum_line(total)}", f"🧮 <b>Total</b>\n{sum_line(total)}")]),
                         tr("<b>🪙 به تفکیک ارز</b>\n", "<b>🪙 By coin</b>\n") + "\n".join(coins),
                         tr("<i>ℹ️ برد = حداقل تارگت ۱ · R: ریسک هر سیگنال = ۱R</i>",
@@ -137,7 +168,7 @@ async def stats(cb: CallbackQuery):
 
 @router.callback_query(F.data == "hist")
 async def hist(cb: CallbackQuery):
-    rows = await db.recent_closed(10)
+    rows = await db.recent_closed(10, await lang_mw.get_exch(cb.from_user.id))
     if not rows:
         await edit(cb, page(head("🕘", tr("تاریخچه", "History")), tr("هنوز سیگنال بسته‌شده‌ای نداریم.", "No closed signals yet.")), K.back_owl())
         return await cb.answer()
@@ -183,7 +214,9 @@ async def me(cb: CallbackQuery):
         status = tr(f"👤 رایگان (تحلیل امروز: {left})", f"👤 Free (analyses today: {left})")
     await edit(cb, page(head("👤", tr("حساب من", "My account")),
                         card([tr(f"🆔 آیدی: <code>{cb.from_user.id}</code>", f"🆔 ID: <code>{cb.from_user.id}</code>"),
-                              tr(f"وضعیت: {status}", f"Status: {status}")]),
+                              tr(f"وضعیت: {status}", f"Status: {status}"),
+                              tr(f"🏦 صرافی: {exch_name(await lang_mw.get_exch(cb.from_user.id))}",
+                                 f"🏦 Exchange: {exch_name(await lang_mw.get_exch(cb.from_user.id))}")]),
                         texts.account_help()), K.account(vip))
     await cb.answer()
 
@@ -211,6 +244,7 @@ async def do_analysis(cb: CallbackQuery):
     _, mk, sym, tf = cb.data.split(":", 3)
     uid = cb.from_user.id
     vip = await db.is_vip(uid)
+    ex = await lang_mw.get_exch(uid)
     left = None
     if not vip:
         left = await db.free_left(uid)
@@ -219,8 +253,8 @@ async def do_analysis(cb: CallbackQuery):
             return await cb.answer()
     await cb.answer(tr("⏳ در حال تحلیل...", "⏳ Analyzing..."))
     try:
-        candles = await market.klines(mk, sym, tf, 300)
-        ctx = await get_context(mk, sym, tf)
+        candles = await market.klines(mk, sym, tf, 300, ex=ex)
+        ctx = await get_context(mk, sym, tf, ex)
         an = analyze(candles, mk, sym, tf, config.MIN_SCORE, htf=ctx["htf"], regime=ctx["regime"])
     except Exception as e:  # noqa: BLE001
         await edit(cb, page(head("❌", tr("گرفتن داده ناموفق بود", "Failed to fetch data"), tr("کمی بعد دوباره امتحان کن", "Try again in a moment")),
@@ -233,17 +267,18 @@ async def do_analysis(cb: CallbackQuery):
     sid = age = None
     if an.signal:
         # اگر همین سیگنال از قبل باز است، همان مقادیر ثبت‌شده نشان داده می‌شود
-        row = await db.find_open(mk, sym, tf, an.signal["side"])
+        row = await db.find_open(mk, sym, tf, an.signal["side"], ex)
         if row:
             sid = row["id"]
             an.signal = sig_from_row(row)
             age = age_text(row["created"])
         else:
-            sid = await db.add_signal(mk, sym, tf, an.signal, broadcast=False, src="manual")
+            sid = await db.add_signal(mk, sym, tf, an.signal, broadcast=False, src="manual", exch=ex)
         await db.add_view(uid, sid)           # برای خبر دادن نتیجه‌ی بعدی
 
     text = format_analysis(an, locked=not vip,
-                           stat_line=stat_line(await db.stats(30), mk), sid=sid, age=age)
+                           stat_line=stat_line(await db.stats(30, ex), mk), sid=sid, age=age,
+                           exch=None if mk == "forex" else exch_name(ex))
     if not vip:
         text += "\n\n" + (tr(f"🎟 تحلیل رایگان باقی‌مانده‌ی امروز: {ltr(str(left))}",
                               f"🎟 Free analyses left today: {ltr(str(left))}") if left

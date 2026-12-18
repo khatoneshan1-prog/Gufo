@@ -7,6 +7,7 @@ import calc
 import config
 import db
 import keyboards as K
+import lang_mw
 import ui
 from i18n import tr
 from data import market
@@ -145,13 +146,14 @@ async def create_alert(uid: int, sym: str, target: float) -> str:
     limit = config.ALERTS_VIP if vip else config.ALERTS_FREE
     if len(await db.user_alerts(uid)) >= limit:
         raise ValueError(tr(f"به سقف {limit} هشدار رسیدی." + ("" if vip else " با VIP تا 25 هشدار داری."), f"You reached the limit of {limit} alerts." + ("" if vip else " VIP gives you up to 25.")))
-    cur = await market.price("spot", sym)
+    ex = await lang_mw.get_exch(uid)
+    cur = await market.price("spot", sym, ex=ex)
     if cur == target:
         raise ValueError(tr("قیمت فعلی دقیقاً همینه!", "That is exactly the current price!"))
     direction = "above" if target > cur else "below"
-    await db.add_alert(uid, sym, target, direction)
+    await db.add_alert(uid, sym, target, direction, ex)
     arrow = tr("بالا رفت به", "rises to") if direction == "above" else tr("پایین اومد به", "falls to")
-    return page(head("✅", tr("هشدار ثبت شد", "Alert set"), f"{sym}/USDT"),
+    return page(head("✅", tr("هشدار ثبت شد", "Alert set"), f"{sym}/USDT · {config.EXCH_NAMES.get(ex, ex)}"),
                 card([tr(f"💰 قیمت الان: {price(cur)}", f"💰 Price now: {price(cur)}"),
                       tr(f"🎯 وقتی {arrow} {price(target)} خبرت می‌کنم", f"🎯 I'll notify you when price {arrow} {price(target)}")]))
 

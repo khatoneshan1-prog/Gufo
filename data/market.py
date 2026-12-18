@@ -13,6 +13,8 @@ import config
 
 TOOBIT = "https://api.toobit.com"
 TWELVE = "https://api.twelvedata.com"
+BINANCE_SPOT = config.BINANCE_SPOT_URL
+BINANCE_FUT = config.BINANCE_FUT_URL
 
 _session: aiohttp.ClientSession | None = None
 _cache: dict[tuple, tuple[float, list]] = {}
@@ -115,6 +117,34 @@ async def toobit_price(coin: str, market: str) -> float:
         return k[-1]["c"]
 
 
+# ---------------- Binance (عمومی، بدون کلید) ----------------
+def _bn_base(market: str) -> tuple[str, str]:
+    """(آدرس پایه، مسیر) برای کندل و قیمت؛ اسپات از data-api، فیوچرز از fapi."""
+    return (BINANCE_FUT, "/fapi/v1") if market == "futures" else (BINANCE_SPOT, "/api/v3")
+
+
+async def binance_klines(coin: str, market: str, interval: str, limit: int = 300) -> list[dict]:
+    symbol = f"{coin.upper()}USDT"
+    key = ("bn", market, symbol, interval, limit)
+    if (c := _cached(key)) is not None:
+        return c
+    base, path = _bn_base(market)
+    data = await _get(f"{base}{path}/klines", {"symbol": symbol, "interval": interval, "limit": limit})
+    if not isinstance(data, list) or not data:
+        raise MarketError(f"Binance: no data for {symbol}: {data}")
+    candles = [{"t": int(k[0]), "o": float(k[1]), "h": float(k[2]), "l": float(k[3]),
+                "c": float(k[4]), "v": float(k[5])} for k in data]
+    candles.sort(key=lambda x: x["t"])
+    _cache[key] = (time.time(), candles)
+    return candles
+
+
+async def binance_price(coin: str, market: str) -> float:
+    base, path = _bn_base(market)
+    data = await _get(f"{base}{path}/ticker/price", {"symbol": f"{coin.upper()}USDT"})
+    return float(data["price"])
+
+
 # ---------------- Forex (Twelve Data) ----------------
 _TD_INTERVAL = {"15m": "15min", "1h": "1h", "4h": "4h", "1d": "1day"}
 
@@ -148,13 +178,18 @@ async def forex_price(pair: str) -> float:
 
 
 # ---------------- واحد ----------------
-async def klines(market: str, symbol: str, interval: str, limit: int = 300):
+async def klines(market: str, symbol: str, interval: str, limit: int = 300, ex: str = "toobit"):
+    """ex: صرافی منبع داده (toobit / binance)؛ فارکس همیشه از Twelve Data می‌آید."""
     if market == "forex":
         return await forex_klines(symbol, interval, limit)
+    if ex == "binance":
+        return await binance_klines(symbol, market, interval, limit)
     return await toobit_klines(symbol, market, interval, limit)
 
 
-async def price(market: str, symbol: str) -> float:
+async def price(market: str, symbol: str, ex: str = "toobit") -> float:
     if market == "forex":
         return await forex_price(symbol)
+    if ex == "binance":
+        return await binance_price(symbol, market)
     return await toobit_price(symbol, market)

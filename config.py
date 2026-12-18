@@ -56,6 +56,13 @@ REPORT_HOUR = int(os.getenv("REPORT_HOUR", "8"))
 # فرمت نماد فیوچرز توبیت (مثال: BTC-SWAP-USDT)
 TOOBIT_FUTURES_FMT = os.getenv("TOOBIT_FUTURES_FMT", "{coin}-SWAP-USDT")
 
+# ---- صرافی‌های منبع داده (کاربر یکی را انتخاب می‌کند؛ آمار هر صرافی جدا نگه داشته می‌شود) ----
+EXCHANGES = [e.strip() for e in os.getenv("EXCHANGES", "toobit,binance").split(",") if e.strip()]
+EXCH_NAMES = {"toobit": "Toobit", "binance": "Binance"}
+DEFAULT_EXCH = "toobit"
+BINANCE_SPOT_URL = os.getenv("BINANCE_SPOT_URL", "https://data-api.binance.vision")
+BINANCE_FUT_URL = os.getenv("BINANCE_FUT_URL", "https://fapi.binance.com")
+
 # v3: ترند لاین + روند تایم‌فریم بالاتر؛ فقط آزمایشی (ثبت و پیگیری، بدون ارسال به VIPها)
 V3_PAPER = os.getenv("V3_PAPER", "1") == "1"
 ALERTS_FREE = int(os.getenv("ALERTS_FREE", "2"))

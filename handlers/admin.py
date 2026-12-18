@@ -12,6 +12,7 @@ router = Router()
 router.message.filter(lambda m: m.from_user and m.from_user.id in config.ADMIN_IDS)
 
 ADMIN_HELP = (
+    "/exch — تست دسترسی به صرافی‌ها\n"
     "/givevip id days — دادن VIP (حتی به کسی که هنوز ربات را استارت نکرده)\n"
     "/takevip id days — کم کردن روز VIP\n"
     "/refund id charge_id — بازگرداندن استارز\n"
@@ -121,6 +122,23 @@ async def scan_now(m: Message, bot: Bot):
     mode = "⏸ حالت آزمایشی (به VIPها نمی‌رود)" if STATE.get("paper") else "▶️ ارسال به VIPها فعاله"
     await m.answer(f"✅ اسکن تمام شد. سیگنال جدید: {n}\n{mode}\n\n"
                    f"🔍 <b>چرا بقیه‌ی نمادها سیگنال نگرفتن</b>\n{why or '—'}")
+
+
+@router.message(Command("exch"))
+async def exch_test(m: Message):
+    """تست دسترسی ربات (از سرور Railway) به داده‌ی هر صرافی."""
+    from data import market
+    await m.answer("⏳ تست دسترسی به صرافی‌ها...")
+    lines = []
+    for ex in config.EXCHANGES:
+        for mk in ("spot", "futures"):
+            try:
+                k = await market.klines(mk, "BTC", "1h", 50, ex=ex)
+                p = await market.price(mk, "BTC", ex=ex)
+                lines.append(f"✅ {ex} {mk}: {len(k)} کندل · قیمت {p:,.2f}")
+            except Exception as e:  # noqa: BLE001
+                lines.append(f"❌ {ex} {mk}: {str(e)[:120]}")
+    await m.answer("🏦 <b>وضعیت صرافی‌ها</b>\n" + "\n".join(lines))
 
 
 @router.message(Command("backup"))

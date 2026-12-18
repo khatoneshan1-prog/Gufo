@@ -41,6 +41,9 @@ CREATE TABLE IF NOT EXISTS gufo_signals (
 );
 -- true: سیگنال اسکنر که برای همه VIPها ارسال شده | false: از تحلیل دستی کاربر ساخته شده
 ALTER TABLE gufo_users ADD COLUMN IF NOT EXISTS lang TEXT;
+ALTER TABLE gufo_users ADD COLUMN IF NOT EXISTS exch TEXT;
+ALTER TABLE gufo_signals ADD COLUMN IF NOT EXISTS exch TEXT DEFAULT 'toobit';
+ALTER TABLE gufo_alerts ADD COLUMN IF NOT EXISTS exch TEXT DEFAULT 'toobit';
 ALTER TABLE gufo_signals ADD COLUMN IF NOT EXISTS broadcast BOOLEAN DEFAULT TRUE;
 -- src: منشأ سیگنال (scan = اسکنر، manual = تحلیل دستی) · ver: نسخه‌ی استراتژی · exit_price: قیمت بسته شدن
 ALTER TABLE gufo_signals ADD COLUMN IF NOT EXISTS src TEXT;
@@ -138,10 +141,23 @@ async def use_free_quota(uid: int):
            WHERE id=$1""", uid, tehran_today())
 
 
-async def vip_user_ids() -> list[int]:
-    """همه‌ی VIPهای فعال + ادمین‌ها (ادمین همیشه سیگنال‌ها را دریافت می‌کند)."""
-    rows = await pool.fetch(
-        "SELECT id FROM gufo_users WHERE vip_until > now() AND NOT blocked")
+async def get_exch(uid: int) -> str | None:
+    return await pool.fetchval("SELECT exch FROM gufo_users WHERE id=$1", uid)
+
+
+async def set_exch(uid: int, exch: str):
+    await pool.execute("UPDATE gufo_users SET exch=$2 WHERE id=$1", uid, exch)
+
+
+async def vip_user_ids(exch: str | None = None) -> list[int]:
+    """VIPهای فعالی که این صرافی را انتخاب کرده‌اند + ادمین‌ها (ادمین همیشه همه‌چیز را می‌گیرد).
+    exch=None یا 'forex' = همه."""
+    if exch in (None, "forex"):
+        rows = await pool.fetch("SELECT id FROM gufo_users WHERE vip_until > now() AND NOT blocked")
+    else:
+        rows = await pool.fetch(
+            """SELECT id FROM gufo_users WHERE vip_until > now() AND NOT blocked
+               AND COALESCE(exch, $2) = $1""", exch, config.DEFAULT_EXCH)
     return list({r["id"] for r in rows} | set(config.ADMIN_IDS))
 
 
@@ -184,35 +200,42 @@ async def mark_refunded(charge_id):
 
 
 # ---------- signals ----------
-async def open_for(market, symbol):
+# فیلتر صرافی: exch=None یعنی همه؛ سیگنال‌های فارکس (منبع داده‌ی مستقل از صرافی) همیشه شامل می‌شوند.
+_EX = "($3::text IS NULL OR exch = $3 OR market = 'forex')"
+
+
+async def open_for(market, symbol, exch=None):
     return await pool.fetch(
-        "SELECT * FROM gufo_signals WHERE market=$1 AND symbol=$2 AND status='open'",
-        market, symbol)
+        f"SELECT * FROM gufo_signals WHERE market=$1 AND symbol=$2 AND {_EX} AND status='open'",
+        market, symbol, exch)
 
 
-async def find_open(market, symbol, tf, side):
+async def find_open(market, symbol, tf, side, exch=None):
     return await pool.fetchrow(
         """SELECT * FROM gufo_signals
            WHERE market=$1 AND symbol=$2 AND tf=$3 AND side=$4 AND status='open'
-           ORDER BY created DESC LIMIT 1""", market, symbol, tf, side)
+             AND ($5::text IS NULL OR exch = $5 OR market = 'forex')
+           ORDER BY created DESC LIMIT 1""", market, symbol, tf, side, exch)
 
 
-async def add_signal(market, symbol, tf, sig, broadcast=True, src="scan", ver=None) -> int:
+async def add_signal(market, symbol, tf, sig, broadcast=True, src="scan", ver=None, exch="toobit") -> int:
     tp = sig["tps"]
     return await pool.fetchval(
         """INSERT INTO gufo_signals(market, symbol, tf, side, entry, sl, tp1, tp2, tp3,
-                                    score, leverage, broadcast, src, ver)
-           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id""",
+                                    score, leverage, broadcast, src, ver, exch)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id""",
         market, symbol, tf, sig["side"], sig["entry"], sig["sl"], tp[0], tp[1], tp[2],
-        sig["score"], sig.get("leverage"), broadcast, src, ver or config.STRATEGY_VER)
+        sig["score"], sig.get("leverage"), broadcast, src, ver or config.STRATEGY_VER, exch)
 
 
 async def promote(sid):
     await pool.execute("UPDATE gufo_signals SET broadcast=TRUE WHERE id=$1", sid)
 
 
-async def open_signals():
-    return await pool.fetch("SELECT * FROM gufo_signals WHERE status='open' ORDER BY created DESC")
+async def open_signals(exch=None):
+    return await pool.fetch(
+        """SELECT * FROM gufo_signals WHERE status='open'
+             AND ($1::text IS NULL OR exch = $1 OR market = 'forex') ORDER BY created DESC""", exch)
 
 
 async def update_signal(sid, hit_tp, status=None, exit_price=None):
@@ -238,38 +261,42 @@ async def viewers(sid) -> list[int]:
 
 
 # ---------- results ----------
-async def closed_rows(days: int = 30, ver: int | None = None, src: str | None = None):
+async def closed_rows(days: int = 30, ver: int | None = None, src: str | None = None,
+                      exch: str | None = None):
     """سیگنال‌های بسته‌شده (منقضی‌ِ بدون تارگت حساب نمی‌شود). ver/src اختیاری برای فیلتر."""
     return await pool.fetch(
-        """SELECT id, market, symbol, tf, side, status, hit_tp, entry, sl, tp1, tp2, tp3, exit_price, src, ver,
+        """SELECT id, market, symbol, tf, side, status, hit_tp, entry, sl, tp1, tp2, tp3, exit_price, src, ver, exch,
                   created, closed
            FROM gufo_signals
            WHERE status <> 'open' AND NOT (status = 'expired' AND hit_tp = 0)
              AND closed > now() - make_interval(days => $1)
              AND ($2::int IS NULL OR ver = $2)
              AND ($3::text IS NULL OR src = $3)
-           ORDER BY closed DESC""", days, ver, src)
+             AND ($4::text IS NULL OR exch = $4 OR market = 'forex')
+           ORDER BY closed DESC""", days, ver, src, exch)
 
 
-async def stats(days: int = 30) -> dict:
-    """خلاصه‌ی نتایج نسخه‌ی فعلی به تفکیک بازار: {market: {total, win, loss, tp3, r}}"""
-    return group(await closed_rows(days, ver=config.STRATEGY_VER), lambda r: r["market"])
+async def stats(days: int = 30, exch: str | None = None) -> dict:
+    """خلاصه‌ی نتایج نسخه‌ی فعلی به تفکیک بازار: {market: {total, win, loss, tp3, r}}؛ exch = فقط یک صرافی."""
+    return group(await closed_rows(days, ver=config.STRATEGY_VER, exch=exch), lambda r: r["market"])
 
 
-async def recent_closed(limit: int = 10):
+async def recent_closed(limit: int = 10, exch: str | None = None):
     return await pool.fetch(
-        """SELECT id, market, symbol, side, status, hit_tp, entry, exit_price, closed
+        """SELECT id, market, symbol, side, status, hit_tp, entry, sl, tp1, tp2, tp3, exit_price, exch, closed
            FROM gufo_signals
            WHERE status <> 'open' AND NOT (status = 'expired' AND hit_tp = 0) AND ver = $2
-           ORDER BY closed DESC LIMIT $1""", limit, config.STRATEGY_VER)
+             AND ($3::text IS NULL OR exch = $3 OR market = 'forex')
+           ORDER BY closed DESC LIMIT $1""", limit, config.STRATEGY_VER, exch)
 
 
-async def last_closed_for(market, symbol, n: int = 2):
+async def last_closed_for(market, symbol, n: int = 2, exch=None):
     """آخرین سیگنال‌های بسته‌شده‌ی اسکنر روی یک ارز (برای توقف بعد از استاپ)."""
     return await pool.fetch(
         """SELECT status, hit_tp, closed FROM gufo_signals
            WHERE market=$1 AND symbol=$2 AND src='scan' AND status IN ('sl','be','tp3')
-           ORDER BY closed DESC LIMIT $3""", market, symbol, n)
+             AND ($4::text IS NULL OR exch = $4 OR market = 'forex')
+           ORDER BY closed DESC LIMIT $3""", market, symbol, n, exch)
 
 
 async def last_paper_closed(market, symbol, ver=3):
@@ -287,9 +314,10 @@ async def paper_rows(days: int = 365):
            ORDER BY created DESC""", days)
 
 
-async def open_dir_count(side: str) -> int:
+async def open_dir_count(side: str, exch=None) -> int:
     return await pool.fetchval(
-        "SELECT count(*) FROM gufo_signals WHERE status='open' AND src='scan' AND side=$1", side)
+        """SELECT count(*) FROM gufo_signals WHERE status='open' AND src='scan' AND side=$1
+             AND ($2::text IS NULL OR exch = $2)""", side, exch)
 
 
 async def scan_recent_closed(n: int):
@@ -342,10 +370,10 @@ async def fetch_table(name: str):
 
 
 # ---------- هشدار قیمت ----------
-async def add_alert(uid, symbol, target, direction) -> int:
+async def add_alert(uid, symbol, target, direction, exch="toobit") -> int:
     return await pool.fetchval(
-        "INSERT INTO gufo_alerts(user_id, symbol, target, direction) VALUES($1,$2,$3,$4) RETURNING id",
-        uid, symbol, target, direction)
+        "INSERT INTO gufo_alerts(user_id, symbol, target, direction, exch) VALUES($1,$2,$3,$4,$5) RETURNING id",
+        uid, symbol, target, direction, exch)
 
 
 async def user_alerts(uid):

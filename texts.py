@@ -96,3 +96,14 @@ def quota_over() -> str:
 def forex_soon() -> str:
     return tr("💱 بخش فارکس و طلا به‌زودی فعال می‌شه. با ما بمون!",
               "💱 Forex & gold is coming soon. Stay tuned!")
+
+
+def exch_pick(current: str | None = None) -> str:
+    return page(
+        head("🏦", tr("صرافی خودت رو انتخاب کن", "Choose your exchange"),
+             tr("قیمت و تحلیل‌ها از دیتای همون صرافی می‌آد", "Prices and analysis use that exchange's data")),
+        card([tr("🇮🇷 Toobit: پیشنهادی برای کاربران ایران", "🇮🇷 Toobit: recommended for users in Iran"),
+              tr("🌍 Binance: برای کاربران خارج از ایران", "🌍 Binance: for users outside Iran")]),
+        tr("📊 آمار هر صرافی جداگانه حساب می‌شه و قاطی نمی‌شه. بعداً از «حساب و راهنما» عوضش کن.",
+           "📊 Stats are kept separately per exchange and never mixed. You can change it later under “Account & help”."),
+        tr(f"الان: <b>{current}</b>", f"Current: <b>{current}</b>") if current else None)

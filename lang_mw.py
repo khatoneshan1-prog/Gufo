@@ -27,3 +27,32 @@ async def middleware(handler, event, data):
     i18n.use((await get(u.id)) if u else None)
     data["lang_known"] = bool(u and _CACHE.get(u.id))
     return await handler(event, data)
+
+
+# ---------- صرافی انتخابی کاربر ----------
+_EX: dict[int, str] = {}
+
+
+async def get_exch(uid: int) -> str:
+    """صرافی انتخابی کاربر (پیش‌فرض توبیت)."""
+    import config
+    if uid in _EX:
+        return _EX[uid]
+    try:
+        ex = await db.get_exch(uid)
+    except Exception:  # noqa: BLE001
+        ex = None
+    if ex in config.EXCHANGES:
+        _EX[uid] = ex
+        return ex
+    return config.DEFAULT_EXCH
+
+
+async def has_exch(uid: int) -> bool:
+    import config
+    return (await db.get_exch(uid)) in config.EXCHANGES
+
+
+async def set_exch(uid: int, ex: str):
+    await db.set_exch(uid, ex)
+    _EX[uid] = ex

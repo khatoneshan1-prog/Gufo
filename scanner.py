@@ -62,9 +62,9 @@ def _render(build, lang: str, cache: dict) -> str:
     return cache[lang]
 
 
-async def _send_vips(bot: Bot, build) -> set[int]:
+async def _send_vips(bot: Bot, build, exch: str | None = None) -> set[int]:
     """برای همه‌ی VIPها (و ادمین‌ها) به زبان خودشان و کانال؛ مجموعه‌ی دریافت‌کننده‌ها را برمی‌گرداند."""
-    ids = await db.vip_user_ids()
+    ids = await db.vip_user_ids(exch)
     langs = await db.langs_of(ids)
     cache: dict = {}
     if config.SIGNAL_CHANNEL_ID:
@@ -82,12 +82,12 @@ async def _event(bot: Bot, s, vip_build, free_build, buy: bool):
         return
     sent: set[int] = set()
     if s["broadcast"]:
-        sent = await _send_vips(bot, vip_build)
+        sent = await _send_vips(bot, vip_build, s.get("exch") or "toobit")
     viewers = [u for u in await db.viewers(s["id"]) if u not in sent]
     if not viewers:
         return
     vips = set(await db.vip_user_ids())
-    stats = await db.stats(30)
+    stats = await db.stats(30, s.get("exch") or "toobit")
     langs = await db.langs_of(viewers)
     vc, fc = {}, {}
 
@@ -151,7 +151,7 @@ async def scan_v3(bot: Bot) -> int:
     new, tf = 0, config.SCAN_TIMEFRAME
     for sym in config.CRYPTO_COINS:
         try:
-            open_ = [r for r in await db.open_for("futures", sym) if r["src"] == "paper"]
+            open_ = [r for r in await db.open_for("futures", sym, "toobit") if r["src"] == "paper"]
             candles = (await market.klines("futures", sym, tf, 300))[:-1]
             ctx = await get_context("futures", sym, tf)
             cx = Ctx(candles)
@@ -167,7 +167,7 @@ async def scan_v3(bot: Bot) -> int:
                     continue
                 if struct:
                     sig = structural_targets(cx, len(candles) - 1, sig)
-                sid = await db.add_signal("futures", sym, tf, sig, broadcast=False, src="paper", ver=ver)
+                sid = await db.add_signal("futures", sym, tf, sig, broadcast=False, src="paper", ver=ver, exch="toobit")
                 new += 1
                 await _notify_admins(bot, page(
                     head("🧪", f"سیگنال آزمایشی v{ver}", f"{sym_name('futures', sym)} · {title}"),
@@ -180,19 +180,22 @@ async def scan_v3(bot: Bot) -> int:
 
 async def scan_once(bot: Bot, include_forex: bool) -> int:
     paper = await _update_mode(bot)
-    stats = await db.stats(30)
-    jobs = [("spot", c) for c in config.CRYPTO_COINS] + \
-           [("futures", c) for c in config.CRYPTO_COINS]
+    stats_by = {ex: await db.stats(30, ex) for ex in config.EXCHANGES}
+    jobs = [(ex, mk, c) for ex in config.EXCHANGES for mk in ("spot", "futures") for c in config.CRYPTO_COINS]
     if include_forex and config.TWELVEDATA_KEY:
-        jobs += [("forex", p) for p in config.FOREX_PAIRS]
+        jobs += [("forex", "forex", p) for p in config.FOREX_PAIRS]
     new = 0
     gates: dict[str, int] = {}
     tf = config.SCAN_TIMEFRAME
-    for mk, sym in jobs:
+    fails: dict[str, int] = {}
+    for ex, mk, sym in jobs:
+        if fails.get(ex, 0) >= 3:
+            continue                 # این صرافی الان در دسترس نیست؛ این دور رد می‌شود
         try:
-            open_rows = await db.open_for(mk, sym)
-            candles = await market.klines(mk, sym, tf, 300)
-            ctx = await get_context(mk, sym, tf)
+            open_rows = await db.open_for(mk, sym, ex)
+            candles = await market.klines(mk, sym, tf, 300, ex=ex)
+            fails[ex] = 0
+            ctx = await get_context(mk, sym, tf, ex)
             an = analyze(candles[:-1], mk, sym, tf, config.MIN_SCORE,
                          htf=ctx["htf"], regime=ctx["regime"])      # فقط کندل‌های بسته‌شده
             if not an.signal:
@@ -209,7 +212,7 @@ async def scan_once(bot: Bot, include_forex: bool) -> int:
             else:
                 if any(r["src"] == "scan" for r in open_rows):
                     continue                     # روی این ارز سیگنال اسکنر باز داریم
-                last = await db.last_closed_for(mk, sym, 2)
+                last = await db.last_closed_for(mk, sym, 2, ex)
                 if last:
                     hours = (db.now() - last[0]["closed"]).total_seconds() / 3600
                     if last[0]["status"] == "sl" and hours < config.COOLDOWN_H:
@@ -217,20 +220,22 @@ async def scan_once(bot: Bot, include_forex: bool) -> int:
                     if len(last) == 2 and all(r["status"] == "sl" for r in last) \
                             and hours < 2 * config.COOLDOWN_H:
                         continue
-                if await db.open_dir_count(side) >= config.MAX_SAME_DIR:
+                if await db.open_dir_count(side, ex) >= config.MAX_SAME_DIR:
                     continue                     # همبستگی: همه‌ی ارزها یک شرط‌بندی‌اند
-                sid = await db.add_signal(mk, sym, tf, an.signal, broadcast=not paper, src="scan")
+                sid = await db.add_signal(mk, sym, tf, an.signal, broadcast=not paper, src="scan", exch=ex)
                 sig = an.signal
             new += 1
             if paper:
                 continue
-            def text(mk=mk, sym=sym, sig=sig, sid=sid):
+            def text(mk=mk, sym=sym, sig=sig, sid=sid, ex=ex):
+                where = f" · {config.EXCH_NAMES.get(ex, ex)}" if ex != "forex" else ""
                 return page(head("🦉💎", i18n.tr("شکار جغد", "Owl Hunt"),
-                                 f"{sym_name(mk, sym)} · {MARKET_FA[mk]} · {tf}"),
-                            format_signal_block(sig, mk, sid), stat_line(stats, mk), disclaimer())
-            await _send_vips(bot, text)
+                                 f"{sym_name(mk, sym)} · {MARKET_FA[mk]} · {tf}{where}"),
+                            format_signal_block(sig, mk, sid), stat_line(stats_by.get(ex, {}), mk), disclaimer())
+            await _send_vips(bot, text, ex)
         except Exception as e:  # noqa: BLE001
-            log.warning("scan %s %s: %s", mk, sym, e)
+            log.warning("scan %s %s %s: %s", ex, mk, sym, e)
+            fails[ex] = fails.get(ex, 0) + 1
         await asyncio.sleep(8 if mk == "forex" else 0.3)   # Twelve Data: ۸ درخواست در دقیقه
     STATE["gates"] = gates
     if config.V3_PAPER:
@@ -245,7 +250,7 @@ async def track_once(bot: Bot, include_forex: bool):
         if mk == "forex" and not include_forex:
             continue
         try:
-            p = await market.price(mk, s["symbol"])
+            p = await market.price(mk, s["symbol"], ex=s.get("exch") or "toobit")
         except Exception as e:  # noqa: BLE001
             log.warning("price %s: %s", s["symbol"], e)
             continue
