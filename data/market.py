@@ -226,6 +226,11 @@ async def weex_klines(coin: str, interval: str, limit: int = 300) -> list[dict]:
 
 async def weex_price(coin: str) -> float:
     data = await _get(f"{WEEX}/capi/v3/market/ticker/24hr", {"symbol": f"{coin.upper()}USDT"})
+    if isinstance(data, list):                      # گاهی آرایه برمی‌گرداند
+        data = next((d for d in data if d.get("symbol") == f"{coin.upper()}USDT"), data[0] if data else {})
+    if not isinstance(data, dict) or "lastPrice" not in data:
+        # جایگزین: قیمت بسته‌ی آخرین کندل یک‌دقیقه‌ای
+        return (await weex_klines(coin, "1m", 5))[-1]["c"]
     return float(data["lastPrice"])
 
 
@@ -234,10 +239,16 @@ LBANK = "https://openapi.lbank.com"
 
 
 async def _lbank_kline(coin: str, market: str, interval: str, limit: int) -> list[dict]:
-    body = {"category": "linear" if market == "futures" else "spot", "symbol": f"{coin.upper()}USDT",
-            "interval": interval, "limit": limit}
-    res = await _post(f"{LBANK}/api/v3/market/kline", body, {"ex-timestamp": str(time.time_ns())})
-    lst = ((res or {}).get("data") or {}).get("list") if isinstance(res, dict) else None
+    # اسپات لبانک نماد را با زیرخط می‌خواهد (btc_usdt)؛ فیوچرز خطی BTCUSDT
+    syms = [f"{coin.lower()}_usdt", f"{coin.upper()}USDT"] if market == "spot" else [f"{coin.upper()}USDT"]
+    lst, res = None, None
+    for sym in syms:
+        body = {"category": "linear" if market == "futures" else "spot", "symbol": sym,
+                "interval": interval, "limit": limit}
+        res = await _post(f"{LBANK}/api/v3/market/kline", body, {"ex-timestamp": str(time.time_ns())})
+        lst = ((res or {}).get("data") or {}).get("list") if isinstance(res, dict) else None
+        if lst:
+            break
     if not lst:
         raise MarketError(f"LBank: no data for {coin}: {str(res)[:80]}")
     return sorted(({"t": int(k["timestamp"]), "o": float(k["open"]), "h": float(k["high"]),
