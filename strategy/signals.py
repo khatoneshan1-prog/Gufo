@@ -255,8 +255,11 @@ def sym_name(market: str, symbol: str) -> str:
 
 
 def sum_line(s: dict) -> str:
-    return tr(f"{s['total']} سیگنال · برد {ltr(str(winrate(s)) + '%')} · {r_str(s['r'])}",
-              f"{s['total']} signals · win rate {ltr(str(winrate(s)) + '%')} · {r_str(s['r'])}")
+    """تعداد · وین‌ریت · جمع R · جمع درصد سود/زیان (روی قیمت، بدون اهرم) · میانگین هر سیگنال."""
+    pct, n = s.get("pct", 0.0), s["total"]
+    avg = f" · {tr('میانگین', 'avg')} {ltr(f'{pct / n:+.2f}%')}" if n else ""
+    return tr(f"{n} سیگنال · برد {ltr(str(winrate(s)) + '%')} · {r_str(s['r'])} · برایند {ltr(f'{pct:+.1f}%')}{avg}",
+              f"{n} signals · win rate {ltr(str(winrate(s)) + '%')} · {r_str(s['r'])} · net {ltr(f'{pct:+.1f}%')}{avg}")
 
 
 def stat_line(stats: dict, mk: str, days: int = 30) -> str:
@@ -312,10 +315,18 @@ def format_signal_block(sig: dict, market: str, sid: int | None = None,
             ""]
     rs = sig.get("rs") or (1, 2, 3)
     for i, t in enumerate(sig["tps"], 1):
-        rows.append(tr(f"✅ تارگت {i}:  {price(t)}  ({ltr(f'+{rs[i - 1]:.1f}R')})",
-                       f"✅ Target {i}:  {price(t)}  ({ltr(f'+{rs[i - 1]:.1f}R')})"))
+        gain = abs(t - sig["entry"]) / sig["entry"] * 100
+        rows.append(tr(f"✅ تارگت {i}:  {price(t)}  ({ltr(f'+{gain:.2f}%')} · {ltr(f'+{rs[i - 1]:.1f}R')})",
+                       f"✅ Target {i}:  {price(t)}  ({ltr(f'+{gain:.2f}%')} · {ltr(f'+{rs[i - 1]:.1f}R')})"))
     if lev:
-        rows += ["", lev]
+        L = sig["leverage"]
+        t1 = abs(sig["tps"][0] - sig["entry"]) / sig["entry"] * 100 * L
+        t3 = abs(sig["tps"][2] - sig["entry"]) / sig["entry"] * 100 * L
+        rows += ["", lev,
+                 tr(f"📊 با اهرم {ltr(str(L) + 'x')}: استاپ {ltr(f'-{sig['sl_pct'] * L:.1f}%')} · "
+                    f"تارگت ۱ {ltr(f'+{t1:.1f}%')} · تارگت ۳ {ltr(f'+{t3:.1f}%')} (روی مارجین)",
+                    f"📊 With {ltr(str(L) + 'x')}: stop {ltr(f'-{sig['sl_pct'] * L:.1f}%')} · "
+                    f"target 1 {ltr(f'+{t1:.1f}%')} · target 3 {ltr(f'+{t3:.1f}%')} (on margin)")]
     return page(head("🚨", title, sub), card(rows),
                 tr("📌 بعد از تارگت ۱، استاپ را روی نقطه‌ی ورود بگذارید (ریسک‌فری).",
                    "📌 After target 1, move your stop to the entry (risk-free)."))
@@ -353,11 +364,15 @@ def format_analysis(an: Analysis, locked: bool = False, stat_line: str | None = 
 
 # ---------------- پیام رویدادها (تارگت / استاپ) ----------------
 def _event_card(tag: str, side: str, mk: str, entry: float, exit_p: float | None, r: float,
-                note: str | None = None) -> str:
+                note: str | None = None, rp: float = 0.0, lev: int | None = None) -> str:
     rows = [f"{tag} · {SIDE_SHORT[side]} · {MARKET_FA[mk]}",
             tr(f"ورود {price(entry)}", f"Entry {price(entry)}")
             + ((tr("  ←  خروج ", "  ←  Exit ") + price(exit_p)) if exit_p else ""),
-            tr(f"📐 نتیجه:  <b>{r_str(r)}</b>", f"📐 Result:  <b>{r_str(r)}</b>")]
+            tr(f"📐 نتیجه:  <b>{r_str(r)}</b> · <b>{ltr(f'{r * rp:+.2f}%')}</b>",
+               f"📐 Result:  <b>{r_str(r)}</b> · <b>{ltr(f'{r * rp:+.2f}%')}</b>")]
+    if lev and mk == "futures":
+        rows.append(tr(f"⚙️ با اهرم {ltr(str(lev) + 'x')}: <b>{ltr(f'{r * rp * lev:+.1f}%')}</b> روی مارجین",
+                       f"⚙️ With {ltr(str(lev) + 'x')}: <b>{ltr(f'{r * rp * lev:+.1f}%')}</b> on margin"))
     if note:
         rows.append(note)
     return card(rows)
@@ -368,25 +383,27 @@ def event_text(kind: str, s, r: float, price_now: float, n: int = 0, free: bool 
     """kind: sl / be / tp / tp3. free=True برای کاربر رایگانی که سیگنال قفل‌شده را دیده."""
     mk, side = s["market"], s["side"]
     nm = f"{sym_name(mk, s['symbol'])} #{s['id']}"
+    rp = abs(s["entry"] - s["sl"]) / s["entry"] * 100 if s.get("sl") else 0.0
+    lev = s.get("leverage")
     if kind == "sl":
         top = head("🛑", tr("حد ضرر خورد", "Stop loss hit"), nm)
-        body = _event_card(nm, side, mk, s["entry"], price_now, r)
+        body = _event_card(nm, side, mk, s["entry"], price_now, r, rp=rp, lev=lev)
         tail = tr("💬 ضرر بخشی از بازیه؛ مدیریت سرمایه همین‌جا نجاتت می‌ده. نتایج، برد و باخت، شفاف ثبت می‌شه.",
                   "💬 Losses are part of the game; risk management saves you here. All results, wins and losses, are recorded transparently.")
     elif kind == "be":
         top = head("⚪️", tr(f"بعد از تارگت {n} ریسک‌فری بسته شد", f"Closed risk-free after target {n}"), nm)
-        body = _event_card(nm, side, mk, s["entry"], price_now, r)
+        body = _event_card(nm, side, mk, s["entry"], price_now, r, rp=rp, lev=lev)
         tail = tr("🛡 سود بخشی گرفته شد و بقیه بدون ضرر بسته شد.",
                   "🛡 Partial profit was taken and the rest closed at breakeven.")
     elif kind == "tp3":
         top = head("🏆", tr("هر ۳ تارگت خورد!", "All 3 targets hit!"), nm)
-        body = _event_card(nm, side, mk, s["entry"], price_now, r)
+        body = _event_card(nm, side, mk, s["entry"], price_now, r, rp=rp, lev=lev)
         tail = tr("🎉 سیگنال کامل بسته شد.", "🎉 Signal fully closed.")
     else:
         top = head("✅", tr(f"تارگت {n} خورد", f"Target {n} hit"), nm)
         rows = [f"{nm} · {SIDE_SHORT[side]}", tr(f"🎯 تارگت {n}:  {price(target)}", f"🎯 Target {n}:  {price(target)}"),
-                tr(f"📐 سود این تارگت:  <b>{r_str(r if r else float(n))}</b>",
-                   f"📐 Profit at this target:  <b>{r_str(r if r else float(n))}</b>")]
+                tr(f"📐 سود این تارگت:  <b>{r_str(r if r else float(n))}</b> · <b>{ltr(f'+{abs(target - s['entry']) / s['entry'] * 100:.2f}%')}</b>",
+                   f"📐 Profit at this target:  <b>{r_str(r if r else float(n))}</b> · <b>{ltr(f'+{abs(target - s['entry']) / s['entry'] * 100:.2f}%')}</b>")]
         body = card(rows)
         tail = tr("📌 استاپ را بیارید روی نقطه‌ی ورود (ریسک‌فری).", "📌 Move your stop to entry (risk-free).")
     if free:

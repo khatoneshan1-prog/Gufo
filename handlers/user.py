@@ -13,7 +13,7 @@ import texts
 import reports
 from data import market
 from data.context import get_context
-from strategy.results import group, merge, realized_r, result_label
+from strategy.results import group, merge, realized_r, result_label, risk_pct, rs_from_row
 from strategy.signals import (MARKET_FA, SIDE_SHORT, age_text, analyze, format_analysis,
                               sig_from_row, stat_line, sum_line, sym_name)
 from i18n import tr, use
@@ -132,7 +132,7 @@ async def active(cb: CallbackQuery):
         blocks.append(card([
             f"<b>#{r['id']} {sym_name(r['market'], r['symbol'])}</b> · {SIDE_SHORT[r['side']]}",
             f"{MARKET_FA[r['market']]} · {r['tf']} · {age_text(r['created'])}",
-            f"🎯 {price(r['entry'])}   🛑 {price(r['sl'])}",
+            f"🎯 {price(r['entry'])}   🛑 {price(r['sl'])} ({ltr(f'-{risk_pct(r):.2f}%')})",
             f"✅ {price(r['tp1'])} · {price(r['tp2'])} · {price(r['tp3'])}",
             tr(f"📍 تارگت‌های خورده: {r['hit_tp']} از ۳", f"📍 Targets hit: {r['hit_tp']} of 3")]))
     await edit(cb, page(*blocks), K.back_owl())
@@ -161,8 +161,12 @@ async def stats(cb: CallbackQuery):
                                 f"{exch_name(ex)} · last 30 days · all signals, wins and losses")),
                         card(mk_rows + [tr(f"🧮 <b>جمع کل</b>\n{sum_line(total)}", f"🧮 <b>Total</b>\n{sum_line(total)}")]),
                         tr("<b>🪙 به تفکیک ارز</b>\n", "<b>🪙 By coin</b>\n") + "\n".join(coins),
-                        tr("<i>ℹ️ برد = حداقل تارگت ۱ · R: ریسک هر سیگنال = ۱R</i>",
-                           "<i>ℹ️ Win = at least target 1 · R: risk per signal = 1R</i>")), K.back_owl())
+                        tr("<i>ℹ️ برد = حداقل تارگت ۱ · R: ریسک هر سیگنال = ۱R\n"
+                              "برایند = جمع سود و زیان همه‌ی سیگنال‌ها بر حسب درصد حرکت قیمت (بدون اهرم)؛ "
+                              "میانگین = متوسط هر سیگنال</i>",
+                              "<i>ℹ️ Win = at least target 1 · R: risk per signal = 1R\n"
+                              "Net = sum of all signals' profit/loss in % price move (unleveraged); "
+                              "avg = per-signal average</i>")), K.back_owl())
     await cb.answer()
 
 
@@ -176,8 +180,9 @@ async def hist(cb: CallbackQuery):
     items = []
     for r in rows:
         icon, label = result_label(r["status"], r["hit_tp"])
+        rr = realized_r(r["status"], r["hit_tp"], rs_from_row(r))
         line = (f"{icon} <b>#{r['id']} {sym_name(r['market'], r['symbol'])}</b> · "
-                f"{r['side']} · {label} · <b>{r_str(realized_r(r['status'], r['hit_tp']))}</b>")
+                f"{r['side']} · {label} · <b>{r_str(rr)}</b> · <b>{ltr(f'{rr * risk_pct(r):+.2f}%')}</b>")
         if admin and r["exit_price"]:
             line += f"\n    {price(r['entry'])} ← {price(r['exit_price'])}"
         items.append(line)

@@ -65,6 +65,6 @@ async def v3_report() -> str:
         note = "نمونه‌ی کم؛ نتیجه‌گیری نکن." if tot["total"] < 30 else "حداقل چند هفته؛ R زنده قبل از کارمزد (≈۰.۰۶R)."
         blocks.append(card([f"<b>{title}</b>",
                             f"📈 {tot['total']} سیگنال · برد {ltr(str(winrate(tot)) + '%')} · باز {open_n}",
-                            f"🧮 جمع {r_str(tot['r'])} · میانگین {ltr(f'{avg:+.2f}R')}", " · ".join(sides)])
+                            f"🧮 جمع {r_str(tot['r'])} · میانگین {ltr(f'{avg:+.2f}R')} · برایند {ltr(f'{tot.get(chr(112)+chr(99)+chr(116), 0):+.1f}%')}", " · ".join(sides)])
                       + f"\n<i>{note}</i>")
     return page(*blocks)
