@@ -57,8 +57,9 @@ REPORT_HOUR = int(os.getenv("REPORT_HOUR", "8"))
 TOOBIT_FUTURES_FMT = os.getenv("TOOBIT_FUTURES_FMT", "{coin}-SWAP-USDT")
 
 # ---- صرافی‌های منبع داده (کاربر یکی را انتخاب می‌کند؛ آمار هر صرافی جدا نگه داشته می‌شود) ----
-EXCHANGES = [e.strip() for e in os.getenv("EXCHANGES", "toobit,binance").split(",") if e.strip()]
-EXCH_NAMES = {"toobit": "Toobit", "binance": "Binance"}
+EXCHANGES = [e.strip() for e in os.getenv("EXCHANGES", "toobit,binance,lbank,bitunix,weex").split(",") if e.strip()]
+EXCH_NAMES = {"toobit": "Toobit", "binance": "Binance", "lbank": "LBank", "bitunix": "BitUnix", "weex": "WEEX"}
+EXCH_MARKETS = {"bitunix": ("futures",), "weex": ("futures",)}      # بقیه: اسپات و فیوچرز
 DEFAULT_EXCH = "toobit"
 BINANCE_SPOT_URL = os.getenv("BINANCE_SPOT_URL", "https://data-api.binance.vision")
 BINANCE_FUT_URL = os.getenv("BINANCE_FUT_URL", "https://fapi.binance.com")

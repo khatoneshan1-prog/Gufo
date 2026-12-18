@@ -20,7 +20,8 @@ def lang_picker():
 
 def exch_picker():
     names = config.EXCH_NAMES
-    return kb([[B(text=f"🏦 {names.get(e, e)}", callback_data=f"exch:{e}") for e in config.EXCHANGES]])
+    btns = [B(text=f"🏦 {names.get(e, e)}", callback_data=f"exch:{e}") for e in config.EXCHANGES]
+    return kb([btns[i:i + 2] for i in range(0, len(btns), 2)])
 
 
 def main_menu(vip: bool):

@@ -181,7 +181,8 @@ async def scan_v3(bot: Bot) -> int:
 async def scan_once(bot: Bot, include_forex: bool) -> int:
     paper = await _update_mode(bot)
     stats_by = {ex: await db.stats(30, ex) for ex in config.EXCHANGES}
-    jobs = [(ex, mk, c) for ex in config.EXCHANGES for mk in ("spot", "futures") for c in config.CRYPTO_COINS]
+    jobs = [(ex, mk, c) for ex in config.EXCHANGES for mk in ("spot", "futures")
+            if mk in config.EXCH_MARKETS.get(ex, ("spot", "futures")) for c in config.CRYPTO_COINS]
     if include_forex and config.TWELVEDATA_KEY:
         jobs += [("forex", "forex", p) for p in config.FOREX_PAIRS]
     new = 0

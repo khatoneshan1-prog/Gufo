@@ -131,9 +131,9 @@ async def exch_test(m: Message):
     await m.answer("⏳ تست دسترسی به صرافی‌ها...")
     lines = []
     for ex in config.EXCHANGES:
-        for mk in ("spot", "futures"):
+        for mk in config.EXCH_MARKETS.get(ex, ("spot", "futures")):
             try:
-                k = await market.klines(mk, "BTC", "1h", 50, ex=ex)
+                k = await market.klines(mk, "BTC", "1h", 300, ex=ex)
                 p = await market.price(mk, "BTC", ex=ex)
                 lines.append(f"✅ {ex} {mk}: {len(k)} کندل · قیمت {p:,.2f}")
             except Exception as e:  # noqa: BLE001

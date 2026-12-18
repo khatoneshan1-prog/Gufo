@@ -228,6 +228,12 @@ async def pick_market(cb: CallbackQuery):
     if mk == "forex" and not config.TWELVEDATA_KEY:
         await cb.answer(texts.forex_soon(), show_alert=True)
         return
+    ex = await lang_mw.get_exch(cb.from_user.id)
+    if mk != "forex" and mk not in config.EXCH_MARKETS.get(ex, ("spot", "futures")):
+        await cb.answer(tr(f"{exch_name(ex)} بازار {MARKET_FA[mk]} نداره؛ از «حساب و راهنما» صرافی رو عوض کن.",
+                           f"{exch_name(ex)} has no {MARKET_FA[mk]} market; change exchange under “Account & help”."),
+                        show_alert=True)
+        return
     await edit(cb, page(head("🪙", MARKET_FA[mk], tr("یک نماد انتخاب کن", "Pick a symbol"))), K.symbols(mk))
     await cb.answer()
 

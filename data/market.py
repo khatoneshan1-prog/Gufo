@@ -35,6 +35,16 @@ async def _get(url: str, params: dict):
         return await r.json(content_type=None)
 
 
+async def _post(url: str, body: dict, headers: dict | None = None):
+    global _session
+    if _session is None or _session.closed:
+        _session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15))
+    async with _session.post(url, json=body, headers=headers or {}) as r:
+        if r.status != 200:
+            raise MarketError(f"HTTP {r.status}")
+        return await r.json(content_type=None)
+
+
 async def close():
     if _session and not _session.closed:
         await _session.close()
@@ -155,6 +165,99 @@ async def binance_price(coin: str, market: str) -> float:
     return float(data["price"])
 
 
+# ---------------- BitUnix (فقط فیوچرز) ----------------
+BITUNIX = "https://fapi.bitunix.com"
+_BITUNIX_MS = {"1m": 60, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "2h": 7200, "4h": 14400, "1d": 86400}
+
+
+def _bitunix_row(k) -> dict:
+    return {"t": int(k["time"]), "o": float(k["open"]), "h": float(k["high"]), "l": float(k["low"]),
+            "c": float(k["close"]), "v": float(k.get("baseVol") or 0)}
+
+
+async def bitunix_klines(coin: str, interval: str, limit: int = 300) -> list[dict]:
+    symbol = f"{coin.upper()}USDT"
+    key = ("bu", symbol, interval, limit)
+    if (c := _cached(key)) is not None:
+        return c
+    out: dict[int, dict] = {}
+    end = None
+    while len(out) < limit:                      # حداکثر ۲۰۰ کندل در هر درخواست؛ صفحه‌به‌صفحه
+        params = {"symbol": symbol, "interval": interval, "limit": min(200, limit - len(out))}
+        if end:
+            params["endTime"] = end
+        data = (await _get(f"{BITUNIX}/api/v1/futures/market/kline", params)).get("data") or []
+        rows = [_bitunix_row(k) for k in data]
+        if not rows:
+            break
+        new = {r["t"]: r for r in rows if r["t"] not in out}
+        if not new:
+            break
+        out.update(new)
+        end = min(new)
+    if not out:
+        raise MarketError(f"BitUnix: no data for {symbol}")
+    candles = sorted(out.values(), key=lambda x: x["t"])[-limit:]
+    _cache[key] = (time.time(), candles)
+    return candles
+
+
+async def bitunix_price(coin: str) -> float:
+    return (await bitunix_klines(coin, "1m", 5))[-1]["c"]
+
+
+# ---------------- WEEX (فقط فیوچرز) ----------------
+WEEX = "https://api-contract.weex.com"
+
+
+async def weex_klines(coin: str, interval: str, limit: int = 300) -> list[dict]:
+    symbol = f"{coin.upper()}USDT"
+    key = ("wx", symbol, interval, limit)
+    if (c := _cached(key)) is not None:
+        return c
+    data = await _get(f"{WEEX}/capi/v3/market/klines", {"symbol": symbol, "interval": interval, "limit": limit})
+    if not isinstance(data, list) or not data:
+        raise MarketError(f"WEEX: no data for {symbol}: {str(data)[:80]}")
+    candles = sorted(({"t": int(k[0]), "o": float(k[1]), "h": float(k[2]), "l": float(k[3]),
+                       "c": float(k[4]), "v": float(k[5])} for k in data), key=lambda x: x["t"])
+    _cache[key] = (time.time(), candles)
+    return candles
+
+
+async def weex_price(coin: str) -> float:
+    data = await _get(f"{WEEX}/capi/v3/market/ticker/24hr", {"symbol": f"{coin.upper()}USDT"})
+    return float(data["lastPrice"])
+
+
+# ---------------- LBank (اسپات و فیوچرز خطی، API نسخه ۳) ----------------
+LBANK = "https://openapi.lbank.com"
+
+
+async def _lbank_kline(coin: str, market: str, interval: str, limit: int) -> list[dict]:
+    body = {"category": "linear" if market == "futures" else "spot", "symbol": f"{coin.upper()}USDT",
+            "interval": interval, "limit": limit}
+    res = await _post(f"{LBANK}/api/v3/market/kline", body, {"ex-timestamp": str(time.time_ns())})
+    lst = ((res or {}).get("data") or {}).get("list") if isinstance(res, dict) else None
+    if not lst:
+        raise MarketError(f"LBank: no data for {coin}: {str(res)[:80]}")
+    return sorted(({"t": int(k["timestamp"]), "o": float(k["open"]), "h": float(k["high"]),
+                    "l": float(k["low"]), "c": float(k["close"]), "v": float(k.get("qty") or 0)}
+                   for k in lst), key=lambda x: x["t"])
+
+
+async def lbank_klines(coin: str, market: str, interval: str, limit: int = 300) -> list[dict]:
+    key = ("lb", market, coin, interval, limit)
+    if (c := _cached(key)) is not None:
+        return c
+    candles = (await _lbank_kline(coin, market, interval, limit))[-limit:]
+    _cache[key] = (time.time(), candles)
+    return candles
+
+
+async def lbank_price(coin: str, market: str) -> float:
+    return (await _lbank_kline(coin, market, "1m", 2))[-1]["c"]
+
+
 # ---------------- Forex (Twelve Data) ----------------
 _TD_INTERVAL = {"15m": "15min", "1h": "1h", "4h": "4h", "1d": "1day"}
 
@@ -188,18 +291,37 @@ async def forex_price(pair: str) -> float:
 
 
 # ---------------- واحد ----------------
+def _need(ex: str, market: str):
+    if market not in config.EXCH_MARKETS.get(ex, ("spot", "futures")):
+        raise MarketError(f"{ex} has no {market} market")
+
+
 async def klines(market: str, symbol: str, interval: str, limit: int = 300, ex: str = "toobit"):
     """ex: صرافی منبع داده (toobit / binance)؛ فارکس همیشه از Twelve Data می‌آید."""
     if market == "forex":
         return await forex_klines(symbol, interval, limit)
+    _need(ex, market)
     if ex == "binance":
         return await binance_klines(symbol, market, interval, limit)
+    if ex == "bitunix":
+        return await bitunix_klines(symbol, interval, limit)
+    if ex == "weex":
+        return await weex_klines(symbol, interval, limit)
+    if ex == "lbank":
+        return await lbank_klines(symbol, market, interval, limit)
     return await toobit_klines(symbol, market, interval, limit)
 
 
 async def price(market: str, symbol: str, ex: str = "toobit") -> float:
     if market == "forex":
         return await forex_price(symbol)
+    _need(ex, market)
     if ex == "binance":
         return await binance_price(symbol, market)
+    if ex == "bitunix":
+        return await bitunix_price(symbol)
+    if ex == "weex":
+        return await weex_price(symbol)
+    if ex == "lbank":
+        return await lbank_price(symbol, market)
     return await toobit_price(symbol, market)
