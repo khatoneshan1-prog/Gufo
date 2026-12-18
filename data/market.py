@@ -129,7 +129,12 @@ async def binance_klines(coin: str, market: str, interval: str, limit: int = 300
     if (c := _cached(key)) is not None:
         return c
     base, path = _bn_base(market)
-    data = await _get(f"{base}{path}/klines", {"symbol": symbol, "interval": interval, "limit": limit})
+    try:
+        data = await _get(f"{base}{path}/klines", {"symbol": symbol, "interval": interval, "limit": limit})
+    except MarketError as e:
+        if market == "futures" and "451" in str(e):      # فیوچرز بایننس از این سرور بلاک است
+            return await binance_klines(coin, "spot", interval, limit)   # جایگزین: دیتای اسپات
+        raise
     if not isinstance(data, list) or not data:
         raise MarketError(f"Binance: no data for {symbol}: {data}")
     candles = [{"t": int(k[0]), "o": float(k[1]), "h": float(k[2]), "l": float(k[3]),
@@ -141,7 +146,12 @@ async def binance_klines(coin: str, market: str, interval: str, limit: int = 300
 
 async def binance_price(coin: str, market: str) -> float:
     base, path = _bn_base(market)
-    data = await _get(f"{base}{path}/ticker/price", {"symbol": f"{coin.upper()}USDT"})
+    try:
+        data = await _get(f"{base}{path}/ticker/price", {"symbol": f"{coin.upper()}USDT"})
+    except MarketError as e:
+        if market == "futures" and "451" in str(e):
+            return await binance_price(coin, "spot")
+        raise
     return float(data["price"])
 
 
